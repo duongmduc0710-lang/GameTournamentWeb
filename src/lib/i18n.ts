@@ -245,6 +245,37 @@ const EN_MESSAGES = {
   "ffa.advanceTop": "Advance top teams per lobby",
   "ffa.nextStageFormat": "Next stage format",
   "ffa.advanceBtn": "Advance top teams",
+
+  // Bracket Setup & Edit Bracket Mode
+  "setup.title": "Bracket setup",
+  "setup.pool": "Participants",
+  "setup.allTeams": "All registered teams ({count})",
+  "setup.checkedInOnly": "Checked-in teams only ({count})",
+  "setup.seeding": "Seeding order",
+  "setup.seedOrder": "Use current seeds",
+  "setup.shuffleSeeds": "Shuffle randomly",
+  "setup.thirdPlace": "Include 3rd-place decider match",
+  "setup.gfReset": "Include conditional Grand Finals Reset (GF-R)",
+  "setup.doubleRr": "Double Round Robin (play twice)",
+  "setup.defaultBo": "Round series",
+  "setup.finalsBo": "Finals series",
+  "setup.generateBtn": "Build bracket",
+
+  "bracket.modeLive": "Live scoring",
+  "bracket.modeEdit": "Edit bracket",
+  "bracket.editHint":
+    "Click two unstarted team slots to swap teams, or use Wire Win / Wire Loss to reroute paths.",
+  "bracket.wireWin": "Wire win",
+  "bracket.wireLoss": "Wire loss",
+  "bracket.cancelWire": "Cancel wiring",
+  "bracket.toSlotA": "To A",
+  "bracket.toSlotB": "To B",
+  "bracket.swapSelected": "Selected {code} Slot {slot}. Click target slot to swap.",
+  "bracket.deleteNode": "Delete",
+
+  "match.gamesHeading": "Per-game / map breakdown",
+  "match.addGame": "Add game",
+  "match.mapPlaceholder": "Map or mode",
 } as const;
 
 export type MessageKey = keyof typeof EN_MESSAGES;
@@ -463,6 +494,36 @@ const VI_MESSAGES: Record<MessageKey, string> = {
   "ffa.advanceTop": "Chọn số đội đầu mỗi phòng đi tiếp",
   "ffa.nextStageFormat": "Thể thức vòng tiếp theo",
   "ffa.advanceBtn": "Đưa đội vào vòng tiếp",
+
+  "setup.title": "Thiết lập nhánh đấu",
+  "setup.pool": "Danh sách đội tham gia",
+  "setup.allTeams": "Tất cả đội đã đăng ký ({count})",
+  "setup.checkedInOnly": "Chỉ các đội đã check-in ({count})",
+  "setup.seeding": "Thứ tự hạt giống",
+  "setup.seedOrder": "Theo thứ tự hạt giống hiện tại",
+  "setup.shuffleSeeds": "Xáo trộn ngẫu nhiên",
+  "setup.thirdPlace": "Thêm trận tranh hạng 3",
+  "setup.gfReset": "Bật trận Reset chung kết nhánh thua (GF-R)",
+  "setup.doubleRr": "Vòng tròn lượt đi và về",
+  "setup.defaultBo": "Số ván các vòng",
+  "setup.finalsBo": "Số ván chung kết",
+  "setup.generateBtn": "Tạo nhánh đấu",
+
+  "bracket.modeLive": "Nhập tỉ số",
+  "bracket.modeEdit": "Tùy chỉnh nhánh",
+  "bracket.editHint":
+    "Nhấn chọn 2 ô đội chưa đấu để đổi chỗ, hoặc dùng Nối thắng / Nối thua để đổi nhánh.",
+  "bracket.wireWin": "Nối thắng",
+  "bracket.wireLoss": "Nối thua",
+  "bracket.cancelWire": "Hủy nối",
+  "bracket.toSlotA": "Vào ô A",
+  "bracket.toSlotB": "Vào ô B",
+  "bracket.swapSelected": "Đã chọn {code} ô {slot}. Nhấn ô khác để đổi chỗ.",
+  "bracket.deleteNode": "Xóa",
+
+  "match.gamesHeading": "Chi tiết từng ván / bản đồ",
+  "match.addGame": "Thêm ván",
+  "match.mapPlaceholder": "Tên bản đồ / chế độ",
 };
 
 const KO_MESSAGES: Record<MessageKey, string> = {
@@ -679,6 +740,36 @@ const KO_MESSAGES: Record<MessageKey, string> = {
   "ffa.advanceTop": "로비별 상위 진출 팀 수",
   "ffa.nextStageFormat": "다음 스테이지 방식",
   "ffa.advanceBtn": "상위 팀 진출시키기",
+
+  "setup.title": "대진표 설정",
+  "setup.pool": "참가 팀 범위",
+  "setup.allTeams": "등록된 전체 팀 ({count})",
+  "setup.checkedInOnly": "체크인 완료 팀만 ({count})",
+  "setup.seeding": "시드 배정",
+  "setup.seedOrder": "현재 시드 순서 유지",
+  "setup.shuffleSeeds": "무작위 섞기",
+  "setup.thirdPlace": "3/4위 결정전 포함",
+  "setup.gfReset": "그랜드 파이널 리셋(GF-R) 포함",
+  "setup.doubleRr": "더블 라운드로빈 (홈/어웨이 2회전)",
+  "setup.defaultBo": "기본 세트 수",
+  "setup.finalsBo": "결승전 세트 수",
+  "setup.generateBtn": "대진표 생성",
+
+  "bracket.modeLive": "실시간 점수",
+  "bracket.modeEdit": "대진표 편집",
+  "bracket.editHint":
+    "시작 전 팀 슬롯 두 곳을 클릭해 맞바꾸거나 승자/패자 연결 버튼으로 경로를 수정하세요.",
+  "bracket.wireWin": "승자 연결",
+  "bracket.wireLoss": "패자 연결",
+  "bracket.cancelWire": "연결 취소",
+  "bracket.toSlotA": "슬롯 A로",
+  "bracket.toSlotB": "슬롯 B로",
+  "bracket.swapSelected": "{code} 슬롯 {slot} 선택됨. 바꿀 슬롯을 클릭하세요.",
+  "bracket.deleteNode": "삭제",
+
+  "match.gamesHeading": "세트별 / 맵별 상세 점수",
+  "match.addGame": "세트 추가",
+  "match.mapPlaceholder": "맵 또는 모드",
 };
 
 const ZH_MESSAGES: Record<MessageKey, string> = {
@@ -892,6 +983,36 @@ const ZH_MESSAGES: Record<MessageKey, string> = {
   "ffa.advanceTop": "每房晋级前几名",
   "ffa.nextStageFormat": "下一阶段赛制",
   "ffa.advanceBtn": "晋级到下一阶段",
+
+  "setup.title": "赛程生成设置",
+  "setup.pool": "参赛队伍范围",
+  "setup.allTeams": "全部已报名队伍（{count}）",
+  "setup.checkedInOnly": "仅已签到队伍（{count}）",
+  "setup.seeding": "种子排序",
+  "setup.seedOrder": "按当前种子顺序",
+  "setup.shuffleSeeds": "随机抽签打乱",
+  "setup.thirdPlace": "包含季军争夺赛",
+  "setup.gfReset": "开启双败总决赛重置（GF-R）",
+  "setup.doubleRr": "双循环赛（主客场各一次）",
+  "setup.defaultBo": "常规轮次局数",
+  "setup.finalsBo": "决赛局数",
+  "setup.generateBtn": "生成赛程",
+
+  "bracket.modeLive": "实时记分",
+  "bracket.modeEdit": "编辑赛程",
+  "bracket.editHint":
+    "点击两个未开赛席位即可互换队伍，或使用连接胜者/败者调整晋级路径。",
+  "bracket.wireWin": "连接胜者",
+  "bracket.wireLoss": "连接败者",
+  "bracket.cancelWire": "取消连接",
+  "bracket.toSlotA": "进 A 位",
+  "bracket.toSlotB": "进 B 位",
+  "bracket.swapSelected": "已选 {code} {slot} 位，点击目标席位互换。",
+  "bracket.deleteNode": "删除",
+
+  "match.gamesHeading": "单局 / 地图小分明细",
+  "match.addGame": "添加小局",
+  "match.mapPlaceholder": "地图或模式",
 };
 
 export const MESSAGES: Record<Locale, Record<MessageKey, string>> = {

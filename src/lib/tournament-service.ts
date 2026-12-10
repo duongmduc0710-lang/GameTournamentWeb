@@ -29,11 +29,13 @@ import {
   applyMatchUpdate,
   assignOrSwapMatchSlot,
   computeStandings,
+  deleteMatchNode,
   generateBracketForFormat,
   generateNextSwissRound,
   newId,
   rerouteMatchTarget,
   swapMatchSides,
+  swapSlotsAcrossMatches,
   type CascadeConflict,
   type EngineMatch,
   type EngineTeam,
@@ -1122,22 +1124,43 @@ export async function generateBracketAction(params: {
   currentUser?: PublicUser | null;
   formatType?: FormatType;
   bestOf?: number;
+  finalsBestOf?: number;
+  checkedInOnly?: boolean;
+  shuffleSeeds?: boolean;
+  includeThirdPlace?: boolean;
+  grandFinalsReset?: boolean;
+  doubleRoundRobin?: boolean;
 }) {
   const t = await requireAdminTournament(params.slug, params.token, params.userId);
   const db = getDb();
   const now = new Date().toISOString();
 
-  const teamRows = await db
+  const allTeamRows = await db
     .select()
     .from(teams)
     .where(eq(teams.tournamentId, t.id))
     .orderBy(asc(teams.seed));
 
-  if (teamRows.length < 2) {
+  const filteredTeams = params.checkedInOnly
+    ? allTeamRows.filter((tm) => tm.checkedIn)
+    : allTeamRows;
+
+  if (filteredTeams.length < 2) {
     throw new ServiceError(
-      "Add at least 2 teams before generating a bracket.",
+      params.checkedInOnly
+        ? "At least 2 checked-in teams are needed to generate a bracket."
+        : "Add at least 2 teams before generating a bracket.",
       400,
     );
+  }
+
+  let bracketTeams: EngineTeam[] = filteredTeams.map((tm) => ({ ...tm }));
+  if (params.shuffleSeeds) {
+    for (let i = bracketTeams.length - 1; i > 0; i--) {
+      const j = crypto.randomInt(0, i + 1);
+      [bracketTeams[i], bracketTeams[j]] = [bracketTeams[j], bracketTeams[i]];
+    }
+    bracketTeams = bracketTeams.map((tm, idx) => ({ ...tm, seed: idx + 1 }));
   }
 
   const formatType = params.formatType ?? t.formatType;
@@ -1147,7 +1170,7 @@ export async function generateBracketAction(params: {
       token: params.token,
       userId: params.userId,
       currentUser: params.currentUser,
-      teamsPerLobby: Math.min(20, Math.max(4, teamRows.length)),
+      teamsPerLobby: Math.min(20, Math.max(4, bracketTeams.length)),
       gamesCount: 4,
       pointsPerKill: 1,
       placementPoints: DEFAULT_PLACEMENT_POINTS,
@@ -1156,6 +1179,7 @@ export async function generateBracketAction(params: {
   }
 
   const bestOf = params.bestOf ?? t.defaultBestOf;
+  const finalsBestOf = params.finalsBestOf ?? bestOf;
 
   await db.delete(ffaLobbies).where(eq(ffaLobbies.tournamentId, t.id));
   await db.delete(matches).where(eq(matches.tournamentId, t.id));
@@ -1168,15 +1192,29 @@ export async function generateBracketAction(params: {
     name: "Main Stage",
     stageOrder: 1,
     formatType,
-    configJson: JSON.stringify({ bestOf }),
+    configJson: JSON.stringify({
+      bestOf,
+      finalsBestOf,
+      checkedInOnly: Boolean(params.checkedInOnly),
+      shuffleSeeds: Boolean(params.shuffleSeeds),
+      includeThirdPlace: Boolean(params.includeThirdPlace),
+      grandFinalsReset: params.grandFinalsReset ?? true,
+      doubleRoundRobin: Boolean(params.doubleRoundRobin),
+    }),
   });
 
   const generated = generateBracketForFormat({
     formatType,
     tournamentId: t.id,
     stageId,
-    teams: teamRows,
+    teams: bracketTeams,
     bestOf,
+    options: {
+      finalsBestOf,
+      includeThirdPlace: params.includeThirdPlace,
+      grandFinalsReset: params.grandFinalsReset,
+      doubleRoundRobin: params.doubleRoundRobin,
+    },
     now,
   });
 
@@ -1198,7 +1236,148 @@ export async function generateBracketAction(params: {
     tournamentId: t.id,
     action: "GENERATE_BRACKET",
     summary: `Generated ${formatType.replace("_", " ")} bracket (${generated.length} matches, Bo${bestOf}).`,
-    payload: { formatType, matchCount: generated.length, bestOf },
+    payload: {
+      formatType,
+      matchCount: generated.length,
+      bestOf,
+      finalsBestOf,
+      checkedInOnly: Boolean(params.checkedInOnly),
+      shuffleSeeds: Boolean(params.shuffleSeeds),
+    },
+  });
+
+  publishTournamentEvent({
+    type: "bracket.generated",
+    tournamentSlug: params.slug,
+    timestamp: now,
+  });
+
+  return getTournamentSnapshot(params.slug, params.token, params.currentUser);
+}
+
+export async function swapSlotsAcrossMatchesAction(params: {
+  slug: string;
+  token: string | null;
+  userId?: string | null;
+  currentUser?: PublicUser | null;
+  matchAId: string;
+  slotA: SlotSide;
+  matchBId: string;
+  slotB: SlotSide;
+}) {
+  const t = await requireAdminTournament(params.slug, params.token, params.userId);
+  const db = getDb();
+  const now = new Date().toISOString();
+
+  const allMatches = await db
+    .select()
+    .from(matches)
+    .where(eq(matches.tournamentId, t.id));
+
+  const { matches: updated, changedMatchIds } = swapSlotsAcrossMatches({
+    matches: allMatches,
+    matchAId: params.matchAId,
+    slotA: params.slotA,
+    matchBId: params.matchBId,
+    slotB: params.slotB,
+    now,
+  });
+
+  await persistEngineMatches(changedMatchIds, updated);
+
+  const mA = allMatches.find((m) => m.id === params.matchAId);
+  const mB = allMatches.find((m) => m.id === params.matchBId);
+  await addAuditLog({
+    tournamentId: t.id,
+    action: "SWAP_SLOTS",
+    summary: `Swapped ${mA?.code ?? "?"} Slot ${params.slotA} with ${mB?.code ?? "?"} Slot ${params.slotB}.`,
+  });
+
+  publishTournamentEvent({
+    type: "match.updated",
+    tournamentSlug: params.slug,
+    timestamp: now,
+  });
+
+  return getTournamentSnapshot(params.slug, params.token, params.currentUser);
+}
+
+export async function bulkUpdateRoundBestOfAction(params: {
+  slug: string;
+  token: string | null;
+  userId?: string | null;
+  currentUser?: PublicUser | null;
+  stageId: string;
+  bracketSection: BracketSection;
+  round: number;
+  bestOf: number;
+}) {
+  const t = await requireAdminTournament(params.slug, params.token, params.userId);
+  const db = getDb();
+  const now = new Date().toISOString();
+
+  await db
+    .update(matches)
+    .set({ bestOf: params.bestOf, updatedAt: now })
+    .where(
+      and(
+        eq(matches.tournamentId, t.id),
+        eq(matches.stageId, params.stageId),
+        eq(matches.bracketSection, params.bracketSection),
+        eq(matches.round, params.round),
+      ),
+    );
+
+  await addAuditLog({
+    tournamentId: t.id,
+    action: "BULK_ROUND_RULES",
+    summary: `Set ${params.bracketSection} Round ${params.round} to Bo${params.bestOf}.`,
+  });
+
+  publishTournamentEvent({
+    type: "match.updated",
+    tournamentSlug: params.slug,
+    timestamp: now,
+  });
+
+  return getTournamentSnapshot(params.slug, params.token, params.currentUser);
+}
+
+export async function deleteMatchNodeAction(params: {
+  slug: string;
+  token: string | null;
+  userId?: string | null;
+  currentUser?: PublicUser | null;
+  matchId: string;
+  forceCascade?: boolean;
+}) {
+  const t = await requireAdminTournament(params.slug, params.token, params.userId);
+  const db = getDb();
+  const now = new Date().toISOString();
+
+  const allMatches = await db
+    .select()
+    .from(matches)
+    .where(eq(matches.tournamentId, t.id));
+  const target = allMatches.find((m) => m.id === params.matchId);
+  if (!target) {
+    throw new ServiceError("Match not found.", 404);
+  }
+
+  const res = deleteMatchNode({
+    matches: allMatches,
+    matchId: params.matchId,
+    forceCascade: params.forceCascade,
+    now,
+  });
+
+  await persistEngineMatches(res.changedMatchIds, res.matches);
+  await db.delete(matches).where(eq(matches.id, res.deletedId));
+
+  await addAuditLog({
+    tournamentId: t.id,
+    action: "DELETE_MATCH_NODE",
+    summary: `Deleted match node "${target.code}".`,
   });
 
   publishTournamentEvent({
@@ -1570,7 +1749,10 @@ export async function mutateMatchAction(params: {
       teamId: payload.teamId,
       now,
     });
-    await persistEngineMatches([target.id], updated);
+    await persistEngineMatches(
+      updated.map((m) => m.id),
+      updated,
+    );
     await addAuditLog({
       tournamentId: t.id,
       action: "ASSIGN_SLOT",

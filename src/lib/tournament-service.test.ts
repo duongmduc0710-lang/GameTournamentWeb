@@ -2,12 +2,17 @@ import fs from "node:fs";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
+  addCustomMatchAction,
+  bulkUpdateRoundBestOfAction,
   createTournament,
+  deleteMatchNodeAction,
   generateBracketAction,
   getTournamentSnapshot,
   mutateMatchAction,
   replaceImportedTeams,
   ServiceError,
+  swapSlotsAcrossMatchesAction,
+  toggleTeamCheckIn,
 } from "./tournament-service";
 
 const TEST_DB_PATH = path.resolve(
@@ -142,5 +147,130 @@ describe("Tournament Service Integration", () => {
     const publicView = await getTournamentSnapshot(slug, null);
     expect(publicView.isAdmin).toBe(false);
     expect(publicView.auditLogs.length).toBeGreaterThan(3);
+  });
+
+  it("supports checkedInOnly pool, bulk round Best-Of, cross-match slot swap, per-game scores, and match node deletion", async () => {
+    const { snapshot, adminToken } = await createTournament({
+      title: "Custom Pro Series",
+      gameTitle: "CS2",
+      teamCount: 4,
+      playersPerTeam: 5,
+      subsPerTeam: 0,
+      formatType: "single_elimination",
+      defaultBestOf: 1,
+    });
+
+    const slug = snapshot.tournament.slug;
+    const withTeams = await replaceImportedTeams({
+      slug,
+      token: adminToken,
+      sourceLabel: "custom-pro-series.csv",
+      importedTeams: [
+        { seed: 1, name: "Alpha", tag: "ALP", members: [{ slotIndex: 1, role: "starter", gamerTag: "p1" }] },
+        { seed: 2, name: "Bravo", tag: "BRV", members: [{ slotIndex: 1, role: "starter", gamerTag: "q1" }] },
+        { seed: 3, name: "Charlie", tag: "CHR", members: [{ slotIndex: 1, role: "starter", gamerTag: "r1" }] },
+        { seed: 4, name: "Delta", tag: "DLT", members: [{ slotIndex: 1, role: "starter", gamerTag: "s1" }] },
+      ],
+    });
+
+    // Imported teams default to checkedIn = true; mark 2 teams NOT checked in
+    await toggleTeamCheckIn({
+      slug,
+      adminToken,
+      teamId: withTeams.teams[2].id,
+      checkedIn: false,
+    });
+    await toggleTeamCheckIn({
+      slug,
+      adminToken,
+      teamId: withTeams.teams[3].id,
+      checkedIn: false,
+    });
+
+    // Generate using checked-in only -> 1 finals match with 2 teams
+    const checkedOnlyBracket = await generateBracketAction({
+      slug,
+      token: adminToken,
+      checkedInOnly: true,
+      bestOf: 3,
+    });
+    expect(checkedOnlyBracket.matches).toHaveLength(1);
+
+    // Regenerate with all 4 teams and 3rd-place decider
+    const fullBracket = await generateBracketAction({
+      slug,
+      token: adminToken,
+      checkedInOnly: false,
+      includeThirdPlace: true,
+      bestOf: 1,
+      finalsBestOf: 5,
+    });
+    expect(fullBracket.matches).toHaveLength(4);
+    const gf = fullBracket.matches.find((m) => m.code === "GF")!;
+    expect(gf.bestOf).toBe(5);
+
+    // Bulk update Round 1 to Bo3
+    const afterBulk = await bulkUpdateRoundBestOfAction({
+      slug,
+      token: adminToken,
+      stageId: fullBracket.stages[0].id,
+      bracketSection: "winners",
+      round: 1,
+      bestOf: 3,
+    });
+    const updatedR1 = afterBulk.matches.filter((m) => m.round === 1);
+    expect(updatedR1.every((m) => m.bestOf === 3)).toBe(true);
+
+    // Swap slots across Round 1 matches
+    const origM1B = updatedR1[0].sideBTeamId;
+    const origM2A = updatedR1[1].sideATeamId;
+    const afterSwap = await swapSlotsAcrossMatchesAction({
+      slug,
+      token: adminToken,
+      matchAId: updatedR1[0].id,
+      slotA: "B",
+      matchBId: updatedR1[1].id,
+      slotB: "A",
+    });
+    expect(afterSwap.matches.find((m) => m.id === updatedR1[0].id)!.sideBTeamId).toBe(origM2A);
+    expect(afterSwap.matches.find((m) => m.id === updatedR1[1].id)!.sideATeamId).toBe(origM1B);
+
+    // Save score with per-game breakdown
+    const withGames = await mutateMatchAction({
+      slug,
+      token: adminToken,
+      matchId: updatedR1[0].id,
+      payload: {
+        action: "update_score",
+        sideAScore: 2,
+        sideBScore: 1,
+        status: "completed",
+        games: [
+          { gameNumber: 1, mapOrMode: "Mirage", sideAPoints: 13, sideBPoints: 9, winnerSide: "A", notes: "" },
+          { gameNumber: 2, mapOrMode: "Inferno", sideAPoints: 8, sideBPoints: 13, winnerSide: "B", notes: "" },
+          { gameNumber: 3, mapOrMode: "Anubis", sideAPoints: 13, sideBPoints: 11, winnerSide: "A", notes: "" },
+        ],
+      },
+    });
+    const scoredMatch = withGames.matches.find((m) => m.id === updatedR1[0].id)!;
+    expect(scoredMatch.games).toHaveLength(3);
+    expect(scoredMatch.games[0].mapOrMode).toBe("Mirage");
+
+    // Add and delete custom node safely
+    const withCustom = await addCustomMatchAction({
+      slug,
+      token: adminToken,
+      code: "SHOW-1",
+      bracketSection: "custom",
+      round: 1,
+      bestOf: 1,
+    });
+    const customNode = withCustom.matches.find((m) => m.code === "SHOW-1")!;
+    const afterDelete = await deleteMatchNodeAction({
+      slug,
+      token: adminToken,
+      matchId: customNode.id,
+    });
+    expect(afterDelete.matches.find((m) => m.code === "SHOW-1")).toBeUndefined();
   });
 });

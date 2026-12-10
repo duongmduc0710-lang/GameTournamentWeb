@@ -15,6 +15,7 @@ import {
   Shield,
   Trophy,
   Users,
+  X,
 } from "lucide-react";
 import type { BracketSection, FormatType } from "@/db/schema";
 import type { TournamentSnapshot } from "@/lib/tournament-service";
@@ -90,6 +91,24 @@ export function TournamentConsole({
   const [customCode, setCustomCode] = useState("EXTRA-1");
   const [customRound, setCustomRound] = useState(1);
   const [customSection, setCustomSection] = useState<BracketSection>("custom");
+
+  // Direct bracket edit mode & Bracket Setup modal
+  const [editMode, setEditMode] = useState(false);
+  const [setupOpen, setSetupOpen] = useState(false);
+  const [setupFormat, setSetupFormat] = useState<FormatType>(
+    snapshot.tournament.formatType,
+  );
+  const [setupCheckedInOnly, setSetupCheckedInOnly] = useState(false);
+  const [setupShuffleSeeds, setSetupShuffleSeeds] = useState(false);
+  const [setupThirdPlace, setSetupThirdPlace] = useState(false);
+  const [setupGfReset, setSetupGfReset] = useState(true);
+  const [setupDoubleRr, setSetupDoubleRr] = useState(false);
+  const [setupDefaultBo, setSetupDefaultBo] = useState(
+    snapshot.tournament.defaultBestOf,
+  );
+  const [setupFinalsBo, setSetupFinalsBo] = useState(
+    snapshot.tournament.defaultBestOf,
+  );
 
   const slug = snapshot.tournament.slug;
   const isAdmin = mode === "admin" && snapshot.isAdmin;
@@ -188,7 +207,10 @@ export function TournamentConsole({
     ? snapshot.ffaLobbies.filter((l) => l.stageId === activeStage.id)
     : snapshot.ffaLobbies;
 
-  async function handleGenerateBracket() {
+  async function postBracketAction(
+    payload: Record<string, unknown>,
+    fallbackError: string,
+  ): Promise<boolean> {
     setBusy(true);
     setError(null);
     try {
@@ -198,42 +220,121 @@ export function TournamentConsole({
           "Content-Type": "application/json",
           ...(adminToken ? { "x-admin-token": adminToken } : {}),
         },
-        body: JSON.stringify({
-          action: "generate",
-          formatType,
-          bestOf: defaultBestOf,
-        }),
+        body: JSON.stringify(payload),
       });
       const data = await res.json();
       if (!res.ok) {
-        setError(data.error ?? "Failed to generate bracket.");
-        return;
+        setError(data.error ?? fallbackError);
+        return false;
       }
-      setSelectedStageId(null);
       setSnapshot(data as TournamentSnapshot);
-      setActiveTab("bracket");
+      return true;
     } catch (err) {
       setError(err instanceof Error ? err.message : "Network error.");
+      return false;
     } finally {
       setBusy(false);
     }
   }
 
+  function openSetupModal() {
+    setSetupFormat(formatType);
+    setSetupDefaultBo(defaultBestOf);
+    setSetupFinalsBo(defaultBestOf);
+    setSetupOpen(true);
+  }
+
+  async function handleGenerateBracket(e?: React.FormEvent) {
+    if (e) e.preventDefault();
+    const ok = await postBracketAction(
+      {
+        action: "generate",
+        formatType: setupFormat,
+        bestOf: setupDefaultBo,
+        finalsBestOf: setupFinalsBo,
+        checkedInOnly: setupCheckedInOnly,
+        shuffleSeeds: setupShuffleSeeds,
+        includeThirdPlace: setupThirdPlace,
+        grandFinalsReset: setupGfReset,
+        doubleRoundRobin: setupDoubleRr,
+      },
+      "Failed to generate bracket.",
+    );
+    if (ok) {
+      setFormatType(setupFormat);
+      setDefaultBestOf(setupDefaultBo);
+      setSelectedStageId(null);
+      setSetupOpen(false);
+      setActiveTab("bracket");
+    }
+  }
+
   async function handleNextSwissRound() {
+    await postBracketAction(
+      { action: "next_swiss_round" },
+      "Failed to pair next Swiss round.",
+    );
+  }
+
+  async function handleSwapSlots(
+    matchAId: string,
+    slotA: "A" | "B",
+    matchBId: string,
+    slotB: "A" | "B",
+  ) {
+    await postBracketAction(
+      { action: "swap_across", matchAId, slotA, matchBId, slotB },
+      "Failed to swap team slots.",
+    );
+  }
+
+  async function handleBulkRoundBestOf(
+    stageId: string,
+    bracketSection: BracketSection,
+    round: number,
+    bestOf: number,
+  ) {
+    await postBracketAction(
+      { action: "bulk_round_bestof", stageId, bracketSection, round, bestOf },
+      "Failed to update round series.",
+    );
+  }
+
+  async function handleDeleteMatch(matchId: string) {
+    const ok = await postBracketAction(
+      { action: "delete_match", matchId },
+      "Failed to delete match node.",
+    );
+    if (ok && selectedMatchId === matchId) {
+      setSelectedMatchId(null);
+    }
+  }
+
+  async function handleRerouteFromBoard(
+    matchId: string,
+    branch: "winner" | "loser",
+    nextMatchId: string | null,
+    nextSlot: "A" | "B" | null,
+  ) {
     setBusy(true);
     setError(null);
     try {
-      const res = await fetch(`/api/tournaments/${slug}/bracket`, {
-        method: "POST",
+      const res = await fetch(`/api/tournaments/${slug}/matches/${matchId}`, {
+        method: "PATCH",
         headers: {
           "Content-Type": "application/json",
           ...(adminToken ? { "x-admin-token": adminToken } : {}),
         },
-        body: JSON.stringify({ action: "next_swiss_round" }),
+        body: JSON.stringify({
+          action: "reroute",
+          branch,
+          nextMatchId,
+          nextSlot,
+        }),
       });
       const data = await res.json();
       if (!res.ok) {
-        setError(data.error ?? "Failed to pair next Swiss round.");
+        setError(data.error ?? "Failed to update match routing.");
         return;
       }
       setSnapshot(data as TournamentSnapshot);
@@ -519,7 +620,7 @@ export function TournamentConsole({
             <button
               type="button"
               disabled={busy || snapshot.teams.length < 2}
-              onClick={handleGenerateBracket}
+              onClick={openSetupModal}
               className="inline-flex items-center gap-1.5 whitespace-nowrap rounded bg-live px-3.5 py-2 text-xs font-bold text-live-ink hover:opacity-90 disabled:opacity-50"
             >
               <Play className="h-3.5 w-3.5" />
@@ -585,6 +686,13 @@ export function TournamentConsole({
             selectedMatchId={selectedMatchId}
             onSelectMatch={(id) => setSelectedMatchId(id)}
             isAdmin={isAdmin}
+            editMode={editMode}
+            onToggleEditMode={() => setEditMode((v) => !v)}
+            onSwapSlots={handleSwapSlots}
+            onReroute={handleRerouteFromBoard}
+            onBulkRoundBestOf={handleBulkRoundBestOf}
+            onDeleteMatch={handleDeleteMatch}
+            busy={busy}
           />
 
           {isAdmin && (
@@ -889,6 +997,207 @@ export function TournamentConsole({
           onClose={() => setSelectedMatchId(null)}
           onUpdated={setSnapshot}
         />
+      )}
+
+      {setupOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={t("setup.title")}
+            className="w-full max-w-lg rounded border border-arena-rule-strong bg-arena-panel p-5"
+          >
+            <div className="mb-4 flex items-center justify-between border-b border-arena-rule pb-3">
+              <h2 className="font-display-arena text-2xl text-arena-ink">
+                {t("setup.title")}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setSetupOpen(false)}
+                aria-label={t("join.cancel")}
+                className="rounded p-1.5 text-arena-muted hover:bg-arena-card hover:text-arena-ink"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleGenerateBracket} className="space-y-4 text-xs">
+              <label className="block text-arena-muted">
+                {t("console.format")}
+                <select
+                  value={setupFormat}
+                  onChange={(e) => setSetupFormat(e.target.value as FormatType)}
+                  className="mt-1 w-full rounded border border-arena-rule bg-arena-card px-2.5 py-2 text-sm text-arena-ink"
+                >
+                  <option value="single_elimination">
+                    {t("format.single_elimination")}
+                  </option>
+                  <option value="double_elimination">
+                    {t("format.double_elimination")}
+                  </option>
+                  <option value="round_robin">{t("format.round_robin")}</option>
+                  <option value="swiss">{t("format.swiss")}</option>
+                  <option value="custom">{t("format.custom")}</option>
+                </select>
+              </label>
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <span className="block text-arena-muted">
+                    {t("setup.pool")}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setSetupCheckedInOnly(false)}
+                    className={`block w-full rounded px-2.5 py-1.5 text-left font-medium ${
+                      !setupCheckedInOnly
+                        ? "bg-signal text-signal-ink"
+                        : "bg-arena-card text-arena-ink-2 hover:bg-arena-elevated"
+                    }`}
+                  >
+                    {t("setup.allTeams", { count: snapshot.teams.length })}
+                  </button>
+                  {(() => {
+                    const checkedCount = snapshot.teams.filter(
+                      (tm) => tm.checkedIn,
+                    ).length;
+                    return (
+                      <button
+                        type="button"
+                        disabled={checkedCount < 2}
+                        onClick={() => setSetupCheckedInOnly(true)}
+                        className={`block w-full rounded px-2.5 py-1.5 text-left font-medium disabled:opacity-40 ${
+                          setupCheckedInOnly
+                            ? "bg-signal text-signal-ink"
+                            : "bg-arena-card text-arena-ink-2 hover:bg-arena-elevated"
+                        }`}
+                      >
+                        {t("setup.checkedInOnly", { count: checkedCount })}
+                      </button>
+                    );
+                  })()}
+                </div>
+
+                <div className="space-y-1.5">
+                  <span className="block text-arena-muted">
+                    {t("setup.seeding")}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setSetupShuffleSeeds(false)}
+                    className={`block w-full rounded px-2.5 py-1.5 text-left font-medium ${
+                      !setupShuffleSeeds
+                        ? "bg-signal text-signal-ink"
+                        : "bg-arena-card text-arena-ink-2 hover:bg-arena-elevated"
+                    }`}
+                  >
+                    {t("setup.seedOrder")}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSetupShuffleSeeds(true)}
+                    className={`block w-full rounded px-2.5 py-1.5 text-left font-medium ${
+                      setupShuffleSeeds
+                        ? "bg-signal text-signal-ink"
+                        : "bg-arena-card text-arena-ink-2 hover:bg-arena-elevated"
+                    }`}
+                  >
+                    {t("setup.shuffleSeeds")}
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="text-arena-muted">
+                  {t("setup.defaultBo")}
+                  <select
+                    value={setupDefaultBo}
+                    onChange={(e) => setSetupDefaultBo(Number(e.target.value))}
+                    className="mt-1 w-full rounded border border-arena-rule bg-arena-card px-2.5 py-1.5 text-sm text-arena-ink"
+                  >
+                    {[1, 3, 5, 7].map((n) => (
+                      <option key={n} value={n}>
+                        {t(`bo.${n}` as "bo.1" | "bo.3" | "bo.5" | "bo.7")}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                {(setupFormat === "single_elimination" ||
+                  setupFormat === "double_elimination") && (
+                  <label className="text-arena-muted">
+                    {t("setup.finalsBo")}
+                    <select
+                      value={setupFinalsBo}
+                      onChange={(e) => setSetupFinalsBo(Number(e.target.value))}
+                      className="mt-1 w-full rounded border border-arena-rule bg-arena-card px-2.5 py-1.5 text-sm text-arena-ink"
+                    >
+                      {[1, 3, 5, 7].map((n) => (
+                        <option key={n} value={n}>
+                          {t(`bo.${n}` as "bo.1" | "bo.3" | "bo.5" | "bo.7")}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+              </div>
+
+              {setupFormat === "single_elimination" && (
+                <label className="flex items-center gap-2 text-arena-ink-2">
+                  <input
+                    type="checkbox"
+                    checked={setupThirdPlace}
+                    onChange={(e) => setSetupThirdPlace(e.target.checked)}
+                    className="accent-signal"
+                  />
+                  <span>{t("setup.thirdPlace")}</span>
+                </label>
+              )}
+
+              {setupFormat === "double_elimination" && (
+                <label className="flex items-center gap-2 text-arena-ink-2">
+                  <input
+                    type="checkbox"
+                    checked={setupGfReset}
+                    onChange={(e) => setSetupGfReset(e.target.checked)}
+                    className="accent-signal"
+                  />
+                  <span>{t("setup.gfReset")}</span>
+                </label>
+              )}
+
+              {setupFormat === "round_robin" && (
+                <label className="flex items-center gap-2 text-arena-ink-2">
+                  <input
+                    type="checkbox"
+                    checked={setupDoubleRr}
+                    onChange={(e) => setSetupDoubleRr(e.target.checked)}
+                    className="accent-signal"
+                  />
+                  <span>{t("setup.doubleRr")}</span>
+                </label>
+              )}
+
+              <div className="flex items-center justify-end gap-2 border-t border-arena-rule pt-3">
+                <button
+                  type="button"
+                  onClick={() => setSetupOpen(false)}
+                  className="rounded border border-arena-rule px-3 py-1.5 text-xs font-medium text-arena-ink-2 hover:bg-arena-card"
+                >
+                  {t("join.cancel")}
+                </button>
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="inline-flex items-center gap-1.5 whitespace-nowrap rounded bg-live px-4 py-1.5 text-xs font-bold text-live-ink hover:opacity-90 disabled:opacity-50"
+                >
+                  <Play className="h-3.5 w-3.5" />
+                  {t("setup.generateBtn")}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
     </div>
   );

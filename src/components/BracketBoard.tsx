@@ -1,7 +1,8 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { ZoomIn, ZoomOut } from "lucide-react";
+import { Pencil, Play, Trash2, ZoomIn, ZoomOut } from "lucide-react";
+import type { BracketSection } from "@/db/schema";
 import type { MatchWithGames, TeamWithMembers } from "@/lib/tournament-service";
 import { useI18n } from "./I18nProvider";
 
@@ -11,14 +12,61 @@ interface BracketBoardProps {
   selectedMatchId: string | null;
   onSelectMatch: (matchId: string) => void;
   isAdmin: boolean;
+  editMode?: boolean;
+  onToggleEditMode?: () => void;
+  onSwapSlots?: (
+    matchAId: string,
+    slotA: "A" | "B",
+    matchBId: string,
+    slotB: "A" | "B",
+  ) => Promise<void>;
+  onReroute?: (
+    matchId: string,
+    branch: "winner" | "loser",
+    nextMatchId: string | null,
+    nextSlot: "A" | "B" | null,
+  ) => Promise<void>;
+  onBulkRoundBestOf?: (
+    stageId: string,
+    bracketSection: BracketSection,
+    round: number,
+    bestOf: number,
+  ) => Promise<void>;
+  onDeleteMatch?: (matchId: string) => Promise<void>;
+  busy?: boolean;
 }
 
 const CARD_W = 264;
 const CARD_H = 114;
+const EDIT_CARD_H = 148;
 const COL_GAP = 64;
 const ROW_GAP = 22;
 const PAD_X = 20;
-const HEADER_H = 38;
+const HEADER_H = 42;
+
+function createsGraphCycle(
+  matches: MatchWithGames[],
+  sourceMatchId: string,
+  targetMatchId: string,
+): boolean {
+  if (sourceMatchId === targetMatchId) return true;
+  const byId = new Map(matches.map((m) => [m.id, m]));
+  const visited = new Set<string>();
+  const queue: string[] = [targetMatchId];
+  while (queue.length > 0) {
+    const curId = queue.shift()!;
+    if (curId === sourceMatchId) return true;
+    if (visited.has(curId)) continue;
+    visited.add(curId);
+    const node = byId.get(curId);
+    if (!node) continue;
+    if (node.winnerNextMatchId) queue.push(node.winnerNextMatchId);
+    if (node.loserNextMatchId) queue.push(node.loserNextMatchId);
+  }
+  return false;
+}
+
+const SWAPPABLE_STATUSES = new Set(["pending", "ready", "bye"]);
 
 const STATUS_LABEL: Record<string, string> = {
   pending: "Pending",
@@ -56,7 +104,10 @@ interface SvgEdge {
   labelY: number;
 }
 
-function buildGraphLayout(sectionMatches: MatchWithGames[]) {
+function buildGraphLayout(
+  sectionMatches: MatchWithGames[],
+  cardHeight: number,
+) {
   if (sectionMatches.length === 0) {
     return {
       nodes: [] as PositionedNode[],
@@ -67,7 +118,7 @@ function buildGraphLayout(sectionMatches: MatchWithGames[]) {
     };
   }
 
-  // Group into ordered columns by (round, section priority so grand_final sits after winners)
+  // Group into ordered columns by round
   const roundNums = [...new Set(sectionMatches.map((m) => m.round))].sort(
     (a, b) => a - b,
   );
@@ -103,7 +154,7 @@ function buildGraphLayout(sectionMatches: MatchWithGames[]) {
 
     let prevBottom = HEADER_H - ROW_GAP;
     items.forEach((m, idx) => {
-      let desiredY = HEADER_H + idx * (CARD_H + ROW_GAP);
+      let desiredY = HEADER_H + idx * (cardHeight + ROW_GAP);
 
       if (colIdx > 0) {
         const feeders = (incomingByTarget.get(m.id) ?? [])
@@ -117,7 +168,7 @@ function buildGraphLayout(sectionMatches: MatchWithGames[]) {
       }
 
       const y = Math.max(desiredY, prevBottom + ROW_GAP);
-      prevBottom = y + CARD_H;
+      prevBottom = y + cardHeight;
       posMap.set(m.id, { match: m, colIdx, x, y });
     });
   }
@@ -143,10 +194,10 @@ function buildGraphLayout(sectionMatches: MatchWithGames[]) {
 
       const startX = node.x + CARD_W;
       const startY =
-        node.y + (t.kind === "winner" ? CARD_H * 0.42 : CARD_H * 0.72);
+        node.y + (t.kind === "winner" ? cardHeight * 0.42 : cardHeight * 0.72);
       const endX = dst.x;
       const endY =
-        dst.y + (t.slot === "A" ? CARD_H * 0.38 : CARD_H * 0.72);
+        dst.y + (t.slot === "A" ? cardHeight * 0.38 : cardHeight * 0.72);
 
       // Handle same-column or reverse-column custom links cleanly
       let path: string;
@@ -159,7 +210,7 @@ function buildGraphLayout(sectionMatches: MatchWithGames[]) {
         labelX = endX - 14;
         labelY = endY - 6;
       } else {
-        const detourY = Math.max(node.y, dst.y) + CARD_H + 16;
+        const detourY = Math.max(node.y, dst.y) + cardHeight + 16;
         path = `M ${startX} ${startY} H ${startX + 18} V ${detourY} H ${endX - 18} V ${endY} H ${endX}`;
         labelX = endX - 14;
         labelY = endY - 6;
@@ -179,7 +230,7 @@ function buildGraphLayout(sectionMatches: MatchWithGames[]) {
   }
 
   const maxX = Math.max(...nodes.map((n) => n.x + CARD_W), 400);
-  const maxY = Math.max(...nodes.map((n) => n.y + CARD_H), 200);
+  const maxY = Math.max(...nodes.map((n) => n.y + cardHeight), 200);
 
   return {
     nodes,
@@ -198,6 +249,17 @@ function MatchCardContent({
   onSelect,
   compact,
   statusLabel,
+  editMode,
+  swapSource,
+  wireSource,
+  isValidWireTarget,
+  busy,
+  onClickSlotForSwap,
+  onStartWire,
+  onCompleteWire,
+  onCancelWire,
+  onDeleteMatch,
+  labels,
 }: {
   match: MatchWithGames;
   teamMap: Map<string, TeamWithMembers>;
@@ -206,6 +268,24 @@ function MatchCardContent({
   onSelect: () => void;
   compact?: boolean;
   statusLabel: string;
+  editMode: boolean;
+  swapSource: { matchId: string; slot: "A" | "B" } | null;
+  wireSource: { matchId: string; branch: "winner" | "loser" } | null;
+  isValidWireTarget: boolean;
+  busy?: boolean;
+  onClickSlotForSwap: (matchId: string, slot: "A" | "B", code: string) => void;
+  onStartWire: (matchId: string, branch: "winner" | "loser", code: string) => void;
+  onCompleteWire: (targetMatchId: string, targetSlot: "A" | "B") => void;
+  onCancelWire: () => void;
+  onDeleteMatch?: (matchId: string) => void;
+  labels: {
+    wireWin: string;
+    wireLoss: string;
+    cancelWire: string;
+    toSlotA: string;
+    toSlotB: string;
+    deleteNode: string;
+  };
 }) {
   const teamA = match.sideATeamId ? teamMap.get(match.sideATeamId) : undefined;
   const teamB = match.sideBTeamId ? teamMap.get(match.sideBTeamId) : undefined;
@@ -216,37 +296,54 @@ function MatchCardContent({
     ? matchMap.get(match.loserNextMatchId)
     : undefined;
 
-  return (
-    <button
-      type="button"
-      onClick={onSelect}
-      aria-label={`Inspect match ${match.code}`}
-      className={`flex w-full flex-col justify-between whitespace-nowrap rounded border text-left transition-colors ${
-        compact ? "min-h-[108px]" : "h-[114px]"
-      } ${
-        isSelected
-          ? "border-signal bg-arena-elevated ring-2 ring-signal/40"
-          : "border-arena-rule bg-arena-card hover:border-arena-rule-strong hover:bg-arena-elevated"
-      }`}
-    >
-      {/* Top match strip */}
-      <div className="flex items-center justify-between border-b border-arena-rule px-2.5 py-1 text-xs">
-        <div className="flex items-center gap-1.5">
+  const canSwap = editMode && SWAPPABLE_STATUSES.has(match.status);
+  const canDelete = editMode && SWAPPABLE_STATUSES.has(match.status) && Boolean(onDeleteMatch);
+  const isWireOrigin = wireSource?.matchId === match.id;
+  const isDimmedForWire = Boolean(wireSource && !isWireOrigin && !isValidWireTarget);
+
+  const cardSurfaceClass = `flex w-full flex-col justify-between whitespace-nowrap rounded border text-left transition-colors ${
+    editMode
+      ? compact
+        ? "min-h-[144px]"
+        : "h-[148px]"
+      : compact
+        ? "min-h-[108px]"
+        : "h-[114px]"
+  } ${
+    isSelected
+      ? "border-signal bg-arena-elevated ring-2 ring-signal/40"
+      : "border-arena-rule bg-arena-card hover:border-arena-rule-strong hover:bg-arena-elevated"
+  } ${isDimmedForWire ? "opacity-45" : ""}`;
+
+  const topStrip = (
+    <div className="flex items-center justify-between border-b border-arena-rule px-2.5 py-1 text-xs">
+      <div className="flex items-center gap-1.5">
+        {editMode ? (
+          <button
+            type="button"
+            onClick={onSelect}
+            className="font-mono text-[11px] font-semibold text-signal hover:underline"
+          >
+            {match.code}
+          </button>
+        ) : (
           <span className="font-mono text-[11px] font-semibold text-arena-ink">
             {match.code}
           </span>
-          <span className="rounded bg-arena-panel px-1.5 py-0.5 text-[10px] font-medium text-arena-muted">
-            Bo{match.bestOf}
+        )}
+        <span className="rounded bg-arena-panel px-1.5 py-0.5 text-[10px] font-medium text-arena-muted">
+          Bo{match.bestOf}
+        </span>
+        {match.ruleOverride && (
+          <span
+            title={match.ruleOverride}
+            className="rounded bg-warn-soft px-1.5 py-0.5 text-[10px] font-medium text-warn"
+          >
+            Custom rule
           </span>
-          {match.ruleOverride && (
-            <span
-              title={match.ruleOverride}
-              className="rounded bg-warn-soft px-1.5 py-0.5 text-[10px] font-medium text-warn"
-            >
-              Custom rule
-            </span>
-          )}
-        </div>
+        )}
+      </div>
+      <div className="flex items-center gap-1">
         <span
           className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-semibold ${
             STATUS_STYLE[match.status] ?? STATUS_STYLE.pending
@@ -257,36 +354,46 @@ function MatchCardContent({
           )}
           {statusLabel}
         </span>
-      </div>
-
-      {/* Team Rows */}
-      <div className="divide-y divide-arena-rule/70">
-        {[
-          {
-            slot: "A",
-            team: teamA,
-            score: match.sideAScore,
-            isWinner:
-              match.winnerTeamId !== null &&
-              match.winnerTeamId === match.sideATeamId,
-          },
-          {
-            slot: "B",
-            team: teamB,
-            score: match.sideBScore,
-            isWinner:
-              match.winnerTeamId !== null &&
-              match.winnerTeamId === match.sideBTeamId,
-          },
-        ].map((side) => (
-          <div
-            key={side.slot}
-            className={`flex items-center justify-between px-2.5 py-1.5 text-xs ${
-              side.isWinner
-                ? "bg-live-soft/80 font-semibold text-arena-ink"
-                : "text-arena-ink-2"
-            }`}
+        {canDelete && onDeleteMatch && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => onDeleteMatch(match.id)}
+            aria-label={`${labels.deleteNode} ${match.code}`}
+            title={labels.deleteNode}
+            className="rounded p-0.5 text-arena-muted hover:bg-danger-soft hover:text-danger disabled:opacity-40"
           >
+            <Trash2 className="h-3 w-3" />
+          </button>
+        )}
+      </div>
+    </div>
+  );
+
+  const teamRows = (
+    <div className="divide-y divide-arena-rule/70">
+      {[
+        {
+          slot: "A" as const,
+          team: teamA,
+          score: match.sideAScore,
+          isWinner:
+            match.winnerTeamId !== null &&
+            match.winnerTeamId === match.sideATeamId,
+        },
+        {
+          slot: "B" as const,
+          team: teamB,
+          score: match.sideBScore,
+          isWinner:
+            match.winnerTeamId !== null &&
+            match.winnerTeamId === match.sideBTeamId,
+        },
+      ].map((side) => {
+        const isSwapPicked =
+          swapSource?.matchId === match.id && swapSource?.slot === side.slot;
+        const rowContent = (
+          <>
             <div className="flex min-w-0 items-center gap-1.5">
               <span className="w-5 shrink-0 font-mono text-[10px] text-arena-muted">
                 {side.team ? `#${side.team.seed}` : side.slot}
@@ -317,21 +424,140 @@ function MatchCardContent({
             >
               {side.score}
             </span>
-          </div>
-        ))}
-      </div>
+          </>
+        );
 
-      {/* Route hint strip */}
-      <div className="flex items-center justify-between border-t border-arena-rule/70 bg-arena-panel/60 px-2.5 py-0.5 text-[10px] text-arena-muted">
-        <span className="truncate">
-          {winNext ? `Win to ${winNext.code} (${match.winnerNextSlot})` : "Finals path"}
-        </span>
-        {loseNext && (
-          <span className="ml-2 shrink-0 text-warn">
-            Loss to {loseNext.code} ({match.loserNextSlot})
+        if (canSwap && !wireSource) {
+          return (
+            <button
+              key={side.slot}
+              type="button"
+              disabled={busy}
+              onClick={() => onClickSlotForSwap(match.id, side.slot, match.code)}
+              className={`flex w-full items-center justify-between px-2.5 py-1.5 text-left text-xs transition-colors ${
+                isSwapPicked
+                  ? "bg-signal-soft font-semibold text-signal ring-1 ring-inset ring-signal"
+                  : side.isWinner
+                    ? "bg-live-soft/80 font-semibold text-arena-ink hover:bg-signal-soft/40"
+                    : "text-arena-ink-2 hover:bg-signal-soft/40"
+              }`}
+            >
+              {rowContent}
+            </button>
+          );
+        }
+
+        return (
+          <div
+            key={side.slot}
+            className={`flex items-center justify-between px-2.5 py-1.5 text-xs ${
+              side.isWinner
+                ? "bg-live-soft/80 font-semibold text-arena-ink"
+                : "text-arena-ink-2"
+            }`}
+          >
+            {rowContent}
+          </div>
+        );
+      })}
+    </div>
+  );
+
+  const footerStrip = editMode ? (
+    <div className="flex items-center justify-between gap-1 border-t border-arena-rule/70 bg-arena-panel/60 px-2 py-1 text-[10px]">
+      {wireSource ? (
+        isWireOrigin ? (
+          <button
+            type="button"
+            onClick={onCancelWire}
+            className="w-full rounded bg-warn-soft px-2 py-0.5 font-semibold text-warn hover:opacity-90"
+          >
+            {labels.cancelWire}
+          </button>
+        ) : isValidWireTarget ? (
+          <div className="flex w-full items-center gap-1.5">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => onCompleteWire(match.id, "A")}
+              className="flex-1 rounded bg-signal px-2 py-0.5 font-semibold text-signal-ink hover:opacity-90 disabled:opacity-40"
+            >
+              {labels.toSlotA}
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => onCompleteWire(match.id, "B")}
+              className="flex-1 rounded bg-signal px-2 py-0.5 font-semibold text-signal-ink hover:opacity-90 disabled:opacity-40"
+            >
+              {labels.toSlotB}
+            </button>
+          </div>
+        ) : (
+          <span className="truncate text-arena-muted">
+            {winNext ? `Win to ${winNext.code} (${match.winnerNextSlot})` : "Finals path"}
           </span>
-        )}
+        )
+      ) : (
+        <div className="flex w-full items-center justify-between gap-1">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => onStartWire(match.id, "winner", match.code)}
+            className="rounded bg-live-soft px-2 py-0.5 font-semibold text-edge-win hover:opacity-90 disabled:opacity-40"
+          >
+            {labels.wireWin}
+            {winNext ? `: ${winNext.code}` : ""}
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => onStartWire(match.id, "loser", match.code)}
+            className="rounded bg-warn-soft px-2 py-0.5 font-semibold text-warn hover:opacity-90 disabled:opacity-40"
+          >
+            {labels.wireLoss}
+            {loseNext ? `: ${loseNext.code}` : ""}
+          </button>
+        </div>
+      )}
+    </div>
+  ) : (
+    <div className="flex items-center justify-between border-t border-arena-rule/70 bg-arena-panel/60 px-2.5 py-0.5 text-[10px] text-arena-muted">
+      <span className="truncate">
+        {winNext ? `Win to ${winNext.code} (${match.winnerNextSlot})` : "Finals path"}
+      </span>
+      {loseNext && (
+        <span className="ml-2 shrink-0 text-warn">
+          Loss to {loseNext.code} ({match.loserNextSlot})
+        </span>
+      )}
+    </div>
+  );
+
+  if (editMode) {
+    return (
+      <div
+        role="region"
+        aria-label={`Edit match ${match.code}`}
+        className={cardSurfaceClass}
+      >
+        {topStrip}
+        {teamRows}
+        {footerStrip}
       </div>
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={onSelect}
+      aria-label={`Inspect match ${match.code}`}
+      className={cardSurfaceClass}
+    >
+      {topStrip}
+      {teamRows}
+      {footerStrip}
     </button>
   );
 }
@@ -342,10 +568,30 @@ export function BracketBoard({
   selectedMatchId,
   onSelectMatch,
   isAdmin,
+  editMode = false,
+  onToggleEditMode,
+  onSwapSlots,
+  onReroute,
+  onBulkRoundBestOf,
+  onDeleteMatch,
+  busy,
 }: BracketBoardProps) {
   const { t } = useI18n();
   const [zoom, setZoom] = useState(1);
   const [hoveredMatchId, setHoveredMatchId] = useState<string | null>(null);
+  const [swapSource, setSwapSource] = useState<{
+    matchId: string;
+    slot: "A" | "B";
+    code: string;
+  } | null>(null);
+  const [wireSource, setWireSource] = useState<{
+    matchId: string;
+    branch: "winner" | "loser";
+    code: string;
+  } | null>(null);
+
+  const isEditActive = isAdmin && editMode;
+  const activeCardH = isEditActive ? EDIT_CARD_H : CARD_H;
 
   const statusText = (status: string) => {
     switch (status) {
@@ -415,13 +661,13 @@ export function BracketBoard({
           }));
 
       return {
-        upperGraph: buildGraphLayout(upperCombined),
-        losersGraph: buildGraphLayout(losers),
-        customGraph: buildGraphLayout(custom),
+        upperGraph: buildGraphLayout(upperCombined, activeCardH),
+        losersGraph: buildGraphLayout(losers, activeCardH),
+        customGraph: buildGraphLayout(custom, activeCardH),
         groupRounds: toSortedRounds(groupByRound),
         swissRounds: toSortedRounds(swissByRound),
       };
-    }, [matches]);
+    }, [matches, activeCardH]);
 
   if (matches.length === 0) {
     return (
@@ -437,6 +683,53 @@ export function BracketBoard({
   }
 
   const activeHighlightId = hoveredMatchId ?? selectedMatchId;
+
+  const editLabels = {
+    wireWin: t("bracket.wireWin"),
+    wireLoss: t("bracket.wireLoss"),
+    cancelWire: t("bracket.cancelWire"),
+    toSlotA: t("bracket.toSlotA"),
+    toSlotB: t("bracket.toSlotB"),
+    deleteNode: t("bracket.deleteNode"),
+  };
+
+  async function handleClickSlotForSwap(
+    matchId: string,
+    slot: "A" | "B",
+    code: string,
+  ) {
+    if (!onSwapSlots) return;
+    if (!swapSource) {
+      setSwapSource({ matchId, slot, code });
+      return;
+    }
+    if (swapSource.matchId === matchId && swapSource.slot === slot) {
+      setSwapSource(null);
+      return;
+    }
+    const prev = swapSource;
+    setSwapSource(null);
+    await onSwapSlots(prev.matchId, prev.slot, matchId, slot);
+  }
+
+  function handleStartWire(
+    matchId: string,
+    branch: "winner" | "loser",
+    code: string,
+  ) {
+    setSwapSource(null);
+    setWireSource({ matchId, branch, code });
+  }
+
+  async function handleCompleteWire(
+    targetMatchId: string,
+    targetSlot: "A" | "B",
+  ) {
+    if (!wireSource || !onReroute) return;
+    const src = wireSource;
+    setWireSource(null);
+    await onReroute(src.matchId, src.branch, targetMatchId, targetSlot);
+  }
 
   const renderGraphSection = (
     title: string,
@@ -473,16 +766,60 @@ export function BracketBoard({
               className="relative"
             >
               {/* Round Column Headers */}
-              {layout.rounds.map((r) => (
-                <div
-                  key={r.colIdx}
-                  style={{ left: r.x, top: 4, width: CARD_W }}
-                  className="absolute flex items-center justify-between border-b border-arena-rule pb-1 text-xs font-medium text-arena-muted"
-                >
-                  <span>{t("bracket.roundLabel", { round: r.round })}</span>
-                  <span className="font-mono text-[11px]">{r.count}</span>
-                </div>
-              ))}
+              {layout.rounds.map((r) => {
+                const colNodes = layout.nodes.filter((n) => n.colIdx === r.colIdx);
+                const firstOrig = colNodes[0]
+                  ? matchMap.get(colNodes[0].match.id)
+                  : undefined;
+                const sameSectionAndRound =
+                  Boolean(firstOrig) &&
+                  colNodes.every((n) => {
+                    const real = matchMap.get(n.match.id);
+                    return (
+                      real &&
+                      real.bracketSection === firstOrig!.bracketSection &&
+                      real.round === firstOrig!.round
+                    );
+                  });
+
+                return (
+                  <div
+                    key={r.colIdx}
+                    style={{ left: r.x, top: 4, width: CARD_W }}
+                    className="absolute flex items-center justify-between gap-2 border-b border-arena-rule pb-1 text-xs font-medium text-arena-muted"
+                  >
+                    <span>{t("bracket.roundLabel", { round: r.round })}</span>
+                    <div className="flex items-center gap-1.5">
+                      {isEditActive &&
+                        onBulkRoundBestOf &&
+                        sameSectionAndRound &&
+                        firstOrig && (
+                          <select
+                            aria-label={`Series format for Round ${r.round}`}
+                            disabled={busy}
+                            value={firstOrig.bestOf}
+                            onChange={(e) =>
+                              onBulkRoundBestOf(
+                                firstOrig.stageId,
+                                firstOrig.bracketSection,
+                                firstOrig.round,
+                                Number(e.target.value),
+                              )
+                            }
+                            className="rounded bg-arena-card px-1.5 py-0.5 text-[11px] font-semibold text-arena-ink"
+                          >
+                            {[1, 3, 5, 7].map((n) => (
+                              <option key={n} value={n}>
+                                Bo{n}
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                      <span className="font-mono text-[11px]">{r.count}</span>
+                    </div>
+                  </div>
+                );
+              })}
 
               {/* SVG Connector Graph */}
               <svg
@@ -528,28 +865,46 @@ export function BracketBoard({
               </svg>
 
               {/* Positioned Match Cards */}
-              {layout.nodes.map((node) => (
-                <div
-                  key={node.match.id}
-                  style={{
-                    left: node.x,
-                    top: node.y,
-                    width: CARD_W,
-                  }}
-                  onMouseEnter={() => setHoveredMatchId(node.match.id)}
-                  onMouseLeave={() => setHoveredMatchId(null)}
-                  className="absolute"
-                >
-                  <MatchCardContent
-                    match={node.match}
-                    teamMap={teamMap}
-                    matchMap={matchMap}
-                    isSelected={selectedMatchId === node.match.id}
-                    onSelect={() => onSelectMatch(node.match.id)}
-                    statusLabel={statusText(node.match.status)}
-                  />
-                </div>
-              ))}
+              {layout.nodes.map((node) => {
+                const validTarget =
+                  Boolean(wireSource) &&
+                  wireSource!.matchId !== node.match.id &&
+                  !createsGraphCycle(matches, wireSource!.matchId, node.match.id);
+
+                return (
+                  <div
+                    key={node.match.id}
+                    style={{
+                      left: node.x,
+                      top: node.y,
+                      width: CARD_W,
+                    }}
+                    onMouseEnter={() => setHoveredMatchId(node.match.id)}
+                    onMouseLeave={() => setHoveredMatchId(null)}
+                    className="absolute"
+                  >
+                    <MatchCardContent
+                      match={node.match}
+                      teamMap={teamMap}
+                      matchMap={matchMap}
+                      isSelected={selectedMatchId === node.match.id}
+                      onSelect={() => onSelectMatch(node.match.id)}
+                      statusLabel={statusText(node.match.status)}
+                      editMode={isEditActive}
+                      swapSource={swapSource}
+                      wireSource={wireSource}
+                      isValidWireTarget={validTarget}
+                      busy={busy}
+                      onClickSlotForSwap={handleClickSlotForSwap}
+                      onStartWire={handleStartWire}
+                      onCompleteWire={handleCompleteWire}
+                      onCancelWire={() => setWireSource(null)}
+                      onDeleteMatch={onDeleteMatch}
+                      labels={editLabels}
+                    />
+                  </div>
+                );
+              })}
             </div>
           </div>
         </div>
@@ -575,27 +930,69 @@ export function BracketBoard({
           </span>
         </div>
         <div className="space-y-6">
-          {rounds.map((col) => (
-            <div key={col.round}>
-              <div className="mb-2.5 text-xs font-medium text-arena-muted">
-                {t("bracket.roundLabel", { round: col.round })}
+          {rounds.map((col) => {
+            const firstMatch = col.items[0];
+            return (
+              <div key={col.round}>
+                <div className="mb-2.5 flex items-center justify-between text-xs font-medium text-arena-muted">
+                  <span>{t("bracket.roundLabel", { round: col.round })}</span>
+                  {isEditActive && onBulkRoundBestOf && firstMatch && (
+                    <select
+                      aria-label={`Series format for Round ${col.round}`}
+                      disabled={busy}
+                      value={firstMatch.bestOf}
+                      onChange={(e) =>
+                        onBulkRoundBestOf(
+                          firstMatch.stageId,
+                          firstMatch.bracketSection,
+                          firstMatch.round,
+                          Number(e.target.value),
+                        )
+                      }
+                      className="rounded bg-arena-card px-2 py-0.5 text-[11px] font-semibold text-arena-ink"
+                    >
+                      {[1, 3, 5, 7].map((n) => (
+                        <option key={n} value={n}>
+                          Bo{n}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                  {col.items.map((m) => {
+                    const validTarget =
+                      Boolean(wireSource) &&
+                      wireSource!.matchId !== m.id &&
+                      !createsGraphCycle(matches, wireSource!.matchId, m.id);
+                    return (
+                      <MatchCardContent
+                        key={m.id}
+                        match={m}
+                        teamMap={teamMap}
+                        matchMap={matchMap}
+                        isSelected={selectedMatchId === m.id}
+                        onSelect={() => onSelectMatch(m.id)}
+                        compact
+                        statusLabel={statusText(m.status)}
+                        editMode={isEditActive}
+                        swapSource={swapSource}
+                        wireSource={wireSource}
+                        isValidWireTarget={validTarget}
+                        busy={busy}
+                        onClickSlotForSwap={handleClickSlotForSwap}
+                        onStartWire={handleStartWire}
+                        onCompleteWire={handleCompleteWire}
+                        onCancelWire={() => setWireSource(null)}
+                        onDeleteMatch={onDeleteMatch}
+                        labels={editLabels}
+                      />
+                    );
+                  })}
+                </div>
               </div>
-              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                {col.items.map((m) => (
-                  <MatchCardContent
-                    key={m.id}
-                    match={m}
-                    teamMap={teamMap}
-                    matchMap={matchMap}
-                    isSelected={selectedMatchId === m.id}
-                    onSelect={() => onSelectMatch(m.id)}
-                    compact
-                    statusLabel={statusText(m.status)}
-                  />
-                ))}
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </section>
     );
@@ -608,43 +1005,123 @@ export function BracketBoard({
 
   return (
     <div className="space-y-6">
-      {hasGraph && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded border border-arena-rule bg-arena-panel px-4 py-2.5 text-xs">
-          <div className="flex flex-wrap items-center gap-4 text-arena-muted">
-            <span className="inline-flex items-center gap-2">
-              <span className="inline-block h-0.5 w-5 bg-edge-win" />
-              {t("bracket.winnerPath")}
-            </span>
-            <span className="inline-flex items-center gap-2">
-              <span className="inline-block h-0.5 w-5 border-t-2 border-dashed border-edge-lose" />
-              {t("bracket.loserDrop")}
-            </span>
-            <span className="inline-flex items-center gap-1.5 text-arena-ink-2">
-              {t("bracket.traceHint")}
-            </span>
+      {(hasGraph || isAdmin) && (
+        <div className="space-y-2 rounded border border-arena-rule bg-arena-panel px-4 py-2.5 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-4 text-arena-muted">
+              {hasGraph && (
+                <>
+                  <span className="inline-flex items-center gap-2">
+                    <span className="inline-block h-0.5 w-5 bg-edge-win" />
+                    {t("bracket.winnerPath")}
+                  </span>
+                  <span className="inline-flex items-center gap-2">
+                    <span className="inline-block h-0.5 w-5 border-t-2 border-dashed border-edge-lose" />
+                    {t("bracket.loserDrop")}
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 text-arena-ink-2">
+                    {t("bracket.traceHint")}
+                  </span>
+                </>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {isAdmin && onToggleEditMode && (
+                <div className="inline-flex items-center gap-1 rounded bg-arena-card p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (editMode) {
+                        setSwapSource(null);
+                        setWireSource(null);
+                        onToggleEditMode();
+                      }
+                    }}
+                    className={`inline-flex items-center gap-1 whitespace-nowrap rounded px-2.5 py-1 text-[11px] font-semibold ${
+                      !isEditActive
+                        ? "bg-live text-live-ink"
+                        : "text-arena-muted hover:text-arena-ink"
+                    }`}
+                  >
+                    <Play className="h-3 w-3" />
+                    {t("bracket.modeLive")}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!editMode) {
+                        onToggleEditMode();
+                      }
+                    }}
+                    className={`inline-flex items-center gap-1 whitespace-nowrap rounded px-2.5 py-1 text-[11px] font-semibold ${
+                      isEditActive
+                        ? "bg-signal text-signal-ink"
+                        : "text-arena-muted hover:text-arena-ink"
+                    }`}
+                  >
+                    <Pencil className="h-3 w-3" />
+                    {t("bracket.modeEdit")}
+                  </button>
+                </div>
+              )}
+
+              {hasGraph && (
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setZoom((z) => Math.max(0.65, Number((z - 0.15).toFixed(2))))
+                    }
+                    aria-label="Zoom out bracket"
+                    className="rounded border border-arena-rule bg-arena-card p-1.5 text-arena-ink-2 hover:bg-arena-elevated"
+                  >
+                    <ZoomOut className="h-3.5 w-3.5" />
+                  </button>
+                  <span className="w-12 text-center font-mono text-xs text-arena-ink-2">
+                    {Math.round(zoom * 100)}%
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setZoom((z) => Math.min(1.3, Number((z + 0.15).toFixed(2))))
+                    }
+                    aria-label="Zoom in bracket"
+                    className="rounded border border-arena-rule bg-arena-card p-1.5 text-arena-ink-2 hover:bg-arena-elevated"
+                  >
+                    <ZoomIn className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
 
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => setZoom((z) => Math.max(0.65, Number((z - 0.15).toFixed(2))))}
-              aria-label="Zoom out bracket"
-              className="rounded border border-arena-rule bg-arena-card p-1.5 text-arena-ink-2 hover:bg-arena-elevated"
-            >
-              <ZoomOut className="h-3.5 w-3.5" />
-            </button>
-            <span className="w-12 text-center font-mono text-xs text-arena-ink-2">
-              {Math.round(zoom * 100)}%
-            </span>
-            <button
-              type="button"
-              onClick={() => setZoom((z) => Math.min(1.3, Number((z + 0.15).toFixed(2))))}
-              aria-label="Zoom in bracket"
-              className="rounded border border-arena-rule bg-arena-card p-1.5 text-arena-ink-2 hover:bg-arena-elevated"
-            >
-              <ZoomIn className="h-3.5 w-3.5" />
-            </button>
-          </div>
+          {isEditActive && (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-arena-rule pt-2 text-xs">
+              <span className="text-arena-ink-2">
+                {wireSource
+                  ? `${wireSource.branch === "winner" ? t("bracket.wireWin") : t("bracket.wireLoss")}: ${wireSource.code}`
+                  : swapSource
+                    ? t("bracket.swapSelected", {
+                        code: swapSource.code,
+                        slot: swapSource.slot,
+                      })
+                    : t("bracket.editHint")}
+              </span>
+              {(wireSource || swapSource) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setWireSource(null);
+                    setSwapSource(null);
+                  }}
+                  className="rounded bg-warn-soft px-2 py-0.5 text-[11px] font-semibold text-warn"
+                >
+                  {t("bracket.cancelWire")}
+                </button>
+              )}
+            </div>
+          )}
         </div>
       )}
 

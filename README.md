@@ -16,9 +16,10 @@ Open-source (MIT), free, self-hostable web application for hosting and managing 
 - **Mutual Score Confirmation & Disputes:** Captains on Side A and Side B can submit match scores and notes. Matching reports auto-complete the match; conflicting reports or dispute flags escalate the match to `Disputed` for admin review.
 
 ### Brackets, Custom DAG Routing, and Battle Royale FFA Lobbies
-- **Premade Formats + SVG Bracket Graph:** Single Elimination, Double Elimination, Round Robin, Swiss System, and Custom DAG rendered with interactive SVG winner/loser paths and zoom controls.
-- **Custom Slot Routing & Cascade Conflict Guard:** Reroute any match winner or loser to any target slot with cycle prevention, and protect live or completed downstream matches when upstream scores change.
-- **Battle Royale / FFA Lobbies (`ffa_lobbies`):** Snake-seed teams across lobbies, configure customizable placement points and kill points, score Game 1..N live in an inline grid, and advance the top $N$ teams per lobby into a Finals Lobby or elimination playoff bracket.
+- **Premade Formats + SVG Bracket Graph:** Single Elimination (with optional 3rd-place decider `3RD`), Double Elimination (with full Losers Bracket bye propagation and conditional Grand Finals Reset `GF-R`), Round Robin (single or double), Swiss System, and Custom DAG rendered with interactive SVG winner/loser paths and zoom controls.
+- **Bracket Setup & Direct On-Graph Customization:** Configure checked-in pools, seed shuffles, format toggles, and Finals `BoN` before building. Toggle `Edit bracket` mode directly on the graph to click-swap unstarted slots across matches, wire Winner/Loser branches with cycle-safe highlighting, bulk-update round `BoN`, or delete unstarted nodes.
+- **Per-Game Series Scoring & Cascade Conflict Guard:** Record map-by-map points and winners inside any match series with automatic total calculation, while protecting live or completed downstream matches when upstream scores change.
+- **Battle Royale / FFA Lobbies (`ffa_lobbies`):** Snake-seed teams across lobbies, configure customizable placement points and kill points, score Game 1..N live in an inline grid, and advance the top teams per lobby into a Finals Lobby or elimination playoff bracket.
 - **Live SSE Sync & Audit Log:** Real-time bracket, score, and standings updates over Server-Sent Events (`/api/tournaments/[slug]/events`) plus an immutable admin/player audit log.
 
 ## Getting Started

@@ -72,6 +72,47 @@ export function MatchInspectorDrawer({
   const [slotBId, setSlotBId] = useState(match.sideBTeamId ?? "");
   const [proofNote, setProofNote] = useState("");
   const [reportNotice, setReportNotice] = useState<string | null>(null);
+  const [games, setGames] = useState<
+    Array<{
+      gameNumber: number;
+      mapOrMode: string;
+      sideAPoints: number;
+      sideBPoints: number;
+      winnerSide: "A" | "B" | "draw" | null;
+      notes: string;
+    }>
+  >(() =>
+    [...match.games]
+      .sort((a, b) => a.gameNumber - b.gameNumber)
+      .map((g) => ({
+        gameNumber: g.gameNumber,
+        mapOrMode: g.mapOrMode ?? "",
+        sideAPoints: g.sideAPoints,
+        sideBPoints: g.sideBPoints,
+        winnerSide: g.winnerSide ?? null,
+        notes: g.notes ?? "",
+      })),
+  );
+
+  function updateGamesList(
+    nextGames: Array<{
+      gameNumber: number;
+      mapOrMode: string;
+      sideAPoints: number;
+      sideBPoints: number;
+      winnerSide: "A" | "B" | "draw" | null;
+      notes: string;
+    }>,
+  ) {
+    setGames(nextGames);
+    const hasWinners = nextGames.some(
+      (g) => g.winnerSide === "A" || g.winnerSide === "B",
+    );
+    if (hasWinners) {
+      setSideAScore(nextGames.filter((g) => g.winnerSide === "A").length);
+      setSideBScore(nextGames.filter((g) => g.winnerSide === "B").length);
+    }
+  }
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -446,6 +487,7 @@ export function MatchInspectorDrawer({
                       sideAScore,
                       sideBScore,
                       status,
+                      ...(games.length > 0 ? { games } : {}),
                     })
                   }
                   className="inline-flex items-center gap-1.5 whitespace-nowrap rounded bg-signal px-3 py-2 text-xs font-bold text-signal-ink hover:bg-signal-hover disabled:opacity-50"
@@ -464,6 +506,7 @@ export function MatchInspectorDrawer({
                         sideAScore,
                         sideBScore,
                         overrideWinnerSide: "A",
+                        ...(games.length > 0 ? { games } : {}),
                       })
                     }
                     className="inline-flex items-center gap-1 whitespace-nowrap rounded border border-live/50 bg-live-soft px-2.5 py-2 text-xs font-semibold text-live hover:opacity-90"
@@ -483,6 +526,7 @@ export function MatchInspectorDrawer({
                         sideAScore,
                         sideBScore,
                         overrideWinnerSide: "B",
+                        ...(games.length > 0 ? { games } : {}),
                       })
                     }
                     className="inline-flex items-center gap-1 whitespace-nowrap rounded border border-live/50 bg-live-soft px-2.5 py-2 text-xs font-semibold text-live hover:opacity-90"
@@ -499,8 +543,122 @@ export function MatchInspectorDrawer({
                   className="inline-flex items-center gap-1 rounded border border-arena-rule bg-arena-panel px-2.5 py-2 text-xs text-arena-ink-2 hover:bg-arena-elevated"
                 >
                   <RotateCcw className="h-3.5 w-3.5" />
-                  Reset
+                  {t("match.reset")}
                 </button>
+              </div>
+
+              <div className="space-y-2 border-t border-arena-rule pt-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-arena-ink-2">
+                    {t("match.gamesHeading")}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={games.length >= Math.max(bestOf, 7)}
+                    onClick={() =>
+                      updateGamesList([
+                        ...games,
+                        {
+                          gameNumber: games.length + 1,
+                          mapOrMode: "",
+                          sideAPoints: 0,
+                          sideBPoints: 0,
+                          winnerSide: null,
+                          notes: "",
+                        },
+                      ])
+                    }
+                    className="rounded bg-arena-panel px-2 py-1 text-[11px] font-semibold text-signal hover:bg-arena-elevated disabled:opacity-40"
+                  >
+                    + {t("match.addGame")}
+                  </button>
+                </div>
+
+                {games.length > 0 && (
+                  <div className="divide-y divide-arena-rule/70">
+                    {games.map((g, idx) => (
+                      <div
+                        key={g.gameNumber}
+                        className="flex flex-wrap items-center justify-between gap-2 py-2 text-xs"
+                      >
+                        <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                          <span className="w-7 shrink-0 text-[11px] font-semibold tabular-nums text-arena-muted">
+                            G{g.gameNumber}
+                          </span>
+                          <input
+                            value={g.mapOrMode}
+                            onChange={(e) => {
+                              const copy = [...games];
+                              copy[idx] = { ...g, mapOrMode: e.target.value };
+                              updateGamesList(copy);
+                            }}
+                            placeholder={t("match.mapPlaceholder")}
+                            className="min-w-0 flex-1 rounded border border-arena-rule bg-arena-panel px-2 py-1 text-xs text-arena-ink"
+                          />
+                        </div>
+
+                        <div className="flex items-center gap-1">
+                          <input
+                            type="number"
+                            min={0}
+                            aria-label={`Game ${g.gameNumber} Side A points`}
+                            value={g.sideAPoints}
+                            onChange={(e) => {
+                              const copy = [...games];
+                              copy[idx] = {
+                                ...g,
+                                sideAPoints: Math.max(0, Number(e.target.value) || 0),
+                              };
+                              updateGamesList(copy);
+                            }}
+                            className="w-12 rounded border border-arena-rule bg-arena-panel px-1.5 py-1 text-center font-mono text-xs text-arena-ink"
+                          />
+                          <span className="text-arena-muted">:</span>
+                          <input
+                            type="number"
+                            min={0}
+                            aria-label={`Game ${g.gameNumber} Side B points`}
+                            value={g.sideBPoints}
+                            onChange={(e) => {
+                              const copy = [...games];
+                              copy[idx] = {
+                                ...g,
+                                sideBPoints: Math.max(0, Number(e.target.value) || 0),
+                              };
+                              updateGamesList(copy);
+                            }}
+                            className="w-12 rounded border border-arena-rule bg-arena-panel px-1.5 py-1 text-center font-mono text-xs text-arena-ink"
+                          />
+
+                          {(["A", "draw", "B"] as const).map((choice) => (
+                            <button
+                              key={choice}
+                              type="button"
+                              onClick={() => {
+                                const copy = [...games];
+                                copy[idx] = {
+                                  ...g,
+                                  winnerSide:
+                                    g.winnerSide === choice ? null : choice,
+                                };
+                                updateGamesList(copy);
+                              }}
+                              className={`rounded px-1.5 py-1 text-[10px] font-bold ${
+                                g.winnerSide === choice
+                                  ? choice === "draw"
+                                    ? "bg-warn text-arena-ink"
+                                    : "bg-live text-live-ink"
+                                  : "bg-arena-panel text-arena-muted hover:text-arena-ink"
+                              }`}
+                            >
+                              {choice === "draw" ? "D" : choice}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             </section>
 

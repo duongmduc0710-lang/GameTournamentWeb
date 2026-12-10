@@ -54,6 +54,13 @@ export interface EngineMutationResult {
   changedMatchIds: string[];
 }
 
+export interface BracketGenerationOptions {
+  includeThirdPlace?: boolean;
+  grandFinalsReset?: boolean;
+  doubleRoundRobin?: boolean;
+  finalsBestOf?: number;
+}
+
 export function newId(): string {
   return crypto.randomUUID();
 }
@@ -88,7 +95,11 @@ function deriveStatusFromTeams(
   sideBTeamId: string | null,
   currentStatus: MatchStatus,
 ): MatchStatus {
-  if (currentStatus === "completed" || currentStatus === "live" || currentStatus === "disputed") {
+  if (
+    currentStatus === "completed" ||
+    currentStatus === "live" ||
+    currentStatus === "disputed"
+  ) {
     return currentStatus;
   }
   if (sideATeamId && sideBTeamId) return "ready";
@@ -103,6 +114,7 @@ function makeBaseMatch(params: {
   round: number;
   position: number;
   bestOf: number;
+  ruleOverride?: string | null;
   now: string;
 }): EngineMatch {
   return {
@@ -114,7 +126,7 @@ function makeBaseMatch(params: {
     round: params.round,
     position: params.position,
     bestOf: params.bestOf,
-    ruleOverride: null,
+    ruleOverride: params.ruleOverride ?? null,
     status: "pending",
     sideATeamId: null,
     sideBTeamId: null,
@@ -132,62 +144,165 @@ function makeBaseMatch(params: {
   };
 }
 
+function isConditionalResetMatch(m: EngineMatch): boolean {
+  return m.code === "GF-R";
+}
+
 /**
- * Resolve Round 1 byes and propagate their winners forward automatically.
+ * Fixed-point pass that resolves Round 1 byes and unreachable/dead feeders
+ * across Winners and Losers brackets (e.g., 5-, 6-, 7-team Double Elimination).
  */
-function resolveInitialByes(matches: EngineMatch[]): EngineMatch[] {
+export function resolveByesAndAdvance(
+  matches: EngineMatch[],
+  changedMatchIds?: Set<string>,
+): EngineMatch[] {
   const map = new Map(matches.map((m) => [m.id, { ...m }]));
 
-  // Process in round order so cascaded double-byes propagate cleanly
-  const sorted = [...map.values()].sort(
-    (a, b) => a.round - b.round || a.position - b.position,
-  );
+  // Build incoming feeder lookup once per iteration
+  let changed = true;
+  let guard = 0;
 
-  for (const m of sorted) {
-    const current = map.get(m.id)!;
-    if (
-      current.round === 1 &&
-      current.bracketSection === "winners" &&
-      ((current.sideATeamId && !current.sideBTeamId) ||
-        (!current.sideATeamId && current.sideBTeamId))
-    ) {
-      const winnerId = current.sideATeamId ?? current.sideBTeamId;
-      current.isBye = true;
-      current.status = "bye";
-      current.winnerTeamId = winnerId;
-      current.loserTeamId = null;
+  while (changed && guard < 32) {
+    changed = false;
+    guard++;
 
-      if (current.winnerNextMatchId && current.winnerNextSlot && winnerId) {
-        const nextMatch = map.get(current.winnerNextMatchId);
-        if (nextMatch) {
-          if (current.winnerNextSlot === "A") nextMatch.sideATeamId = winnerId;
-          else nextMatch.sideBTeamId = winnerId;
-          nextMatch.status = deriveStatusFromTeams(
-            nextMatch.sideATeamId,
-            nextMatch.sideBTeamId,
-            nextMatch.status,
-          );
-        }
+    const incomingWinners = new Map<string, EngineMatch[]>();
+    const incomingLosers = new Map<string, EngineMatch[]>();
+
+    for (const src of map.values()) {
+      if (src.winnerNextMatchId && src.winnerNextSlot) {
+        const key = `${src.winnerNextMatchId}:${src.winnerNextSlot}`;
+        const list = incomingWinners.get(key) ?? [];
+        list.push(src);
+        incomingWinners.set(key, list);
       }
-    } else {
-      current.status = deriveStatusFromTeams(
+      if (src.loserNextMatchId && src.loserNextSlot) {
+        const key = `${src.loserNextMatchId}:${src.loserNextSlot}`;
+        const list = incomingLosers.get(key) ?? [];
+        list.push(src);
+        incomingLosers.set(key, list);
+      }
+    }
+
+    const hasLiveFeeder = (m: EngineMatch, slot: SlotSide): boolean => {
+      const assigned = slot === "A" ? m.sideATeamId : m.sideBTeamId;
+      if (assigned) return true;
+
+      const key = `${m.id}:${slot}`;
+      const wFeeders = incomingWinners.get(key) ?? [];
+      for (const f of wFeeders) {
+        // An empty bye never produces a winner; all other matches can produce a winner
+        if (!(f.isBye && !f.winnerTeamId)) return true;
+      }
+
+      const lFeeders = incomingLosers.get(key) ?? [];
+      for (const f of lFeeders) {
+        // A bye match never produces a loser
+        if (!f.isBye) return true;
+      }
+
+      return false;
+    };
+
+    const sorted = [...map.values()].sort(
+      (a, b) => a.round - b.round || a.position - b.position,
+    );
+
+    for (const current of sorted) {
+      if (
+        current.bracketSection === "group" ||
+        current.bracketSection === "swiss" ||
+        current.bracketSection === "custom" ||
+        isConditionalResetMatch(current)
+      ) {
+        continue;
+      }
+
+      if (current.status === "completed" || current.status === "live" || current.status === "disputed") {
+        continue;
+      }
+
+      const keyA = `${current.id}:A`;
+      const keyB = `${current.id}:B`;
+      const hasDeclaredFeeders =
+        (incomingWinners.get(keyA)?.length ?? 0) > 0 ||
+        (incomingLosers.get(keyA)?.length ?? 0) > 0 ||
+        (incomingWinners.get(keyB)?.length ?? 0) > 0 ||
+        (incomingLosers.get(keyB)?.length ?? 0) > 0;
+
+      // Only resolve byes on Round 1 Winners matches or matches fed by upstream bracket links
+      if (!(current.round === 1 && current.bracketSection === "winners") && !hasDeclaredFeeders) {
+        continue;
+      }
+
+      const liveA = hasLiveFeeder(current, "A");
+      const liveB = hasLiveFeeder(current, "B");
+
+      if (!liveA && !liveB) {
+        if (!current.isBye || current.status !== "bye" || current.winnerTeamId !== null) {
+          current.isBye = true;
+          current.status = "bye";
+          current.winnerTeamId = null;
+          current.loserTeamId = null;
+          changedMatchIds?.add(current.id);
+          changed = true;
+        }
+        continue;
+      }
+
+      // Single-feeder pass-through bye
+      if ((liveA && !liveB) || (!liveA && liveB)) {
+        const waitingWinner = liveA ? current.sideATeamId : current.sideBTeamId;
+        if (
+          !current.isBye ||
+          current.status !== "bye" ||
+          current.winnerTeamId !== waitingWinner
+        ) {
+          current.isBye = true;
+          current.status = "bye";
+          current.winnerTeamId = waitingWinner;
+          current.loserTeamId = null;
+          changedMatchIds?.add(current.id);
+          changed = true;
+        }
+
+        if (waitingWinner && current.winnerNextMatchId && current.winnerNextSlot) {
+          const nextMatch = map.get(current.winnerNextMatchId);
+          if (nextMatch && nextMatch.status !== "completed" && nextMatch.status !== "live") {
+            const existing =
+              current.winnerNextSlot === "A"
+                ? nextMatch.sideATeamId
+                : nextMatch.sideBTeamId;
+            if (existing !== waitingWinner) {
+              if (current.winnerNextSlot === "A") nextMatch.sideATeamId = waitingWinner;
+              else nextMatch.sideBTeamId = waitingWinner;
+              if (!nextMatch.isBye) {
+                nextMatch.status = deriveStatusFromTeams(
+                  nextMatch.sideATeamId,
+                  nextMatch.sideBTeamId,
+                  nextMatch.status,
+                );
+              }
+              changedMatchIds?.add(nextMatch.id);
+              changed = true;
+            }
+          }
+        }
+        continue;
+      }
+
+      // Both slots have live feeders -> ensure non-bye status
+      const nextStatus = deriveStatusFromTeams(
         current.sideATeamId,
         current.sideBTeamId,
-        current.status,
+        current.status === "bye" ? "pending" : current.status,
       );
-    }
-  }
-
-  // Handle empty Round 1 matches (when both slots are missing) as byes
-  for (const current of map.values()) {
-    if (
-      current.round === 1 &&
-      current.bracketSection === "winners" &&
-      !current.sideATeamId &&
-      !current.sideBTeamId
-    ) {
-      current.isBye = true;
-      current.status = "bye";
+      if (current.isBye || current.status !== nextStatus) {
+        current.isBye = false;
+        current.status = nextStatus;
+        changedMatchIds?.add(current.id);
+        changed = true;
+      }
     }
   }
 
@@ -199,6 +314,7 @@ export function generateSingleElimination(params: {
   stageId: string;
   teams: EngineTeam[];
   bestOf: number;
+  options?: BracketGenerationOptions;
   now?: string;
 }): EngineMatch[] {
   const now = params.now ?? new Date().toISOString();
@@ -211,27 +327,28 @@ export function generateSingleElimination(params: {
   const totalRounds = Math.log2(size);
   const seedOrder = computeSeedOrder(size);
   const bySeed = new Map(sortedTeams.map((t, idx) => [idx + 1, t]));
+  const finalsBestOf = params.options?.finalsBestOf ?? params.bestOf;
 
   const rounds: EngineMatch[][] = [];
   for (let r = 1; r <= totalRounds; r++) {
     const matchCount = size / 2 ** r;
     const roundMatches: EngineMatch[] = [];
     for (let pos = 0; pos < matchCount; pos++) {
-      const code =
-        r === totalRounds
-          ? "GF"
-          : totalRounds >= 2 && r === totalRounds - 1
-            ? `SF-${pos + 1}`
-            : `R${r}-M${pos + 1}`;
+      const isFinal = r === totalRounds;
+      const code = isFinal
+        ? "GF"
+        : totalRounds >= 2 && r === totalRounds - 1
+          ? `SF-${pos + 1}`
+          : `R${r}-M${pos + 1}`;
       roundMatches.push(
         makeBaseMatch({
           tournamentId: params.tournamentId,
           stageId: params.stageId,
           code,
-          bracketSection: r === totalRounds ? "grand_final" : "winners",
+          bracketSection: isFinal ? "grand_final" : "winners",
           round: r,
           position: pos + 1,
-          bestOf: params.bestOf,
+          bestOf: isFinal ? finalsBestOf : params.bestOf,
           now,
         }),
       );
@@ -250,6 +367,30 @@ export function generateSingleElimination(params: {
     }
   }
 
+  // Optional 3rd-place playoff from Semifinal losers
+  const extraMatches: EngineMatch[] = [];
+  if (params.options?.includeThirdPlace && totalRounds >= 2) {
+    const semis = rounds[totalRounds - 2];
+    if (semis.length === 2) {
+      const thirdPlace = makeBaseMatch({
+        tournamentId: params.tournamentId,
+        stageId: params.stageId,
+        code: "3RD",
+        bracketSection: "grand_final",
+        round: totalRounds,
+        position: 2,
+        bestOf: finalsBestOf,
+        ruleOverride: "3rd-place decider",
+        now,
+      });
+      semis[0].loserNextMatchId = thirdPlace.id;
+      semis[0].loserNextSlot = "A";
+      semis[1].loserNextMatchId = thirdPlace.id;
+      semis[1].loserNextSlot = "B";
+      extraMatches.push(thirdPlace);
+    }
+  }
+
   // Place seeded teams into Round 1
   const round1 = rounds[0];
   for (let i = 0; i < round1.length; i++) {
@@ -259,7 +400,7 @@ export function generateSingleElimination(params: {
     round1[i].sideBTeamId = bySeed.get(seedB)?.id ?? null;
   }
 
-  return resolveInitialByes(rounds.flat());
+  return resolveByesAndAdvance([...rounds.flat(), ...extraMatches]);
 }
 
 export function generateDoubleElimination(params: {
@@ -267,19 +408,21 @@ export function generateDoubleElimination(params: {
   stageId: string;
   teams: EngineTeam[];
   bestOf: number;
+  options?: BracketGenerationOptions;
   now?: string;
 }): EngineMatch[] {
   const now = params.now ?? new Date().toISOString();
   const sortedTeams = [...params.teams].sort((a, b) => a.seed - b.seed);
   if (sortedTeams.length < 3) {
-    // 2 teams in double elim degenerates to a single match / series; fallback cleanly
     return generateSingleElimination(params);
   }
 
   const size = nextPowerOf2(sortedTeams.length);
-  const k = Math.log2(size); // >= 2
+  const k = Math.log2(size);
   const seedOrder = computeSeedOrder(size);
   const bySeed = new Map(sortedTeams.map((t, idx) => [idx + 1, t]));
+  const finalsBestOf = params.options?.finalsBestOf ?? params.bestOf;
+  const includeReset = params.options?.grandFinalsReset ?? true;
 
   // Winners Bracket rounds 1..k
   const wbRounds: EngineMatch[][] = [];
@@ -295,7 +438,7 @@ export function generateDoubleElimination(params: {
           bracketSection: "winners",
           round: r,
           position: i + 1,
-          bestOf: params.bestOf,
+          bestOf: r === k ? finalsBestOf : params.bestOf,
           now,
         }),
       );
@@ -314,7 +457,7 @@ export function generateDoubleElimination(params: {
   const lbRounds: EngineMatch[][] = [];
   const totalLbRounds = 2 * (k - 1);
   for (let lr = 1; lr <= totalLbRounds; lr++) {
-    const pairIndex = Math.ceil(lr / 2); // 1..(k-1)
+    const pairIndex = Math.ceil(lr / 2);
     const count = size / 2 ** (pairIndex + 1);
     const arr: EngineMatch[] = [];
     for (let i = 0; i < count; i++) {
@@ -326,7 +469,7 @@ export function generateDoubleElimination(params: {
           bracketSection: "losers",
           round: lr,
           position: i + 1,
-          bestOf: params.bestOf,
+          bestOf: lr === totalLbRounds ? finalsBestOf : params.bestOf,
           now,
         }),
       );
@@ -339,13 +482,11 @@ export function generateDoubleElimination(params: {
     const cur = lbRounds[lr];
     const nxt = lbRounds[lr + 1];
     if (cur.length === nxt.length) {
-      // Consolidation -> Drop-in round: LB survivors take Slot A
       for (let i = 0; i < cur.length; i++) {
         cur[i].winnerNextMatchId = nxt[i].id;
         cur[i].winnerNextSlot = "A";
       }
     } else {
-      // Halving round
       for (let i = 0; i < cur.length; i++) {
         cur[i].winnerNextMatchId = nxt[Math.floor(i / 2)].id;
         cur[i].winnerNextSlot = i % 2 === 0 ? "A" : "B";
@@ -353,14 +494,13 @@ export function generateDoubleElimination(params: {
     }
   }
 
-  // Wire WB losers dropping into LB
   // WB Round 1 losers -> LB Round 1 (paired)
   for (let i = 0; i < wbRounds[0].length; i++) {
     wbRounds[0][i].loserNextMatchId = lbRounds[0][Math.floor(i / 2)].id;
     wbRounds[0][i].loserNextSlot = i % 2 === 0 ? "A" : "B";
   }
 
-  // WB Round r (r >= 2 -> index 1..k-1) losers -> LB Round 2*(r-1) (index 2*(r-1)-1), Slot B reversed
+  // WB Round r (r >= 2) losers -> LB drop-in round, reversed to prevent rematches
   for (let rIdx = 1; rIdx < wbRounds.length; rIdx++) {
     const lbTargetRoundIdx = 2 * rIdx - 1;
     const wbMatches = wbRounds[rIdx];
@@ -372,7 +512,6 @@ export function generateDoubleElimination(params: {
     }
   }
 
-  // Grand Final
   const grandFinal = makeBaseMatch({
     tournamentId: params.tournamentId,
     stageId: params.stageId,
@@ -380,7 +519,7 @@ export function generateDoubleElimination(params: {
     bracketSection: "grand_final",
     round: k + 1,
     position: 1,
-    bestOf: params.bestOf,
+    bestOf: finalsBestOf,
     now,
   });
 
@@ -391,13 +530,37 @@ export function generateDoubleElimination(params: {
   lbFinal.winnerNextMatchId = grandFinal.id;
   lbFinal.winnerNextSlot = "B";
 
+  const finalsMatches: EngineMatch[] = [grandFinal];
+  if (includeReset) {
+    const gfReset = makeBaseMatch({
+      tournamentId: params.tournamentId,
+      stageId: params.stageId,
+      code: "GF-R",
+      bracketSection: "grand_final",
+      round: k + 2,
+      position: 1,
+      bestOf: finalsBestOf,
+      ruleOverride: "Conditional reset (played only if Losers champion wins GF)",
+      now,
+    });
+    grandFinal.winnerNextMatchId = gfReset.id;
+    grandFinal.winnerNextSlot = "A";
+    grandFinal.loserNextMatchId = gfReset.id;
+    grandFinal.loserNextSlot = "B";
+    finalsMatches.push(gfReset);
+  }
+
   // Seed WB Round 1
   for (let i = 0; i < wbRounds[0].length; i++) {
     wbRounds[0][i].sideATeamId = bySeed.get(seedOrder[i * 2])?.id ?? null;
     wbRounds[0][i].sideBTeamId = bySeed.get(seedOrder[i * 2 + 1])?.id ?? null;
   }
 
-  return resolveInitialByes([...wbRounds.flat(), ...lbRounds.flat(), grandFinal]);
+  return resolveByesAndAdvance([
+    ...wbRounds.flat(),
+    ...lbRounds.flat(),
+    ...finalsMatches,
+  ]);
 }
 
 export function generateRoundRobin(params: {
@@ -405,6 +568,7 @@ export function generateRoundRobin(params: {
   stageId: string;
   teams: EngineTeam[];
   bestOf: number;
+  options?: BracketGenerationOptions;
   now?: string;
 }): EngineMatch[] {
   const now = params.now ?? new Date().toISOString();
@@ -415,7 +579,7 @@ export function generateRoundRobin(params: {
 
   const participants: (EngineTeam | null)[] = [...sorted];
   if (participants.length % 2 === 1) {
-    participants.push(null); // bye placeholder
+    participants.push(null);
   }
 
   const n = participants.length;
@@ -432,7 +596,7 @@ export function generateRoundRobin(params: {
     for (let i = 0; i < half; i++) {
       const a = row[i];
       const b = row[n - 1 - i];
-      if (!a || !b) continue; // skip dummy bye match in round robin
+      if (!a || !b) continue;
       const m = makeBaseMatch({
         tournamentId: params.tournamentId,
         stageId: params.stageId,
@@ -451,6 +615,27 @@ export function generateRoundRobin(params: {
     }
     const last = rotating.pop()!;
     rotating.unshift(last);
+  }
+
+  if (params.options?.doubleRoundRobin) {
+    const firstLeg = [...matches];
+    for (const m of firstLeg) {
+      const rematchedRound = m.round + roundsCount;
+      const rev = makeBaseMatch({
+        tournamentId: params.tournamentId,
+        stageId: params.stageId,
+        code: `RR-R${rematchedRound}-${m.position}`,
+        bracketSection: "group",
+        round: rematchedRound,
+        position: m.position,
+        bestOf: params.bestOf,
+        now,
+      });
+      rev.sideATeamId = m.sideBTeamId;
+      rev.sideBTeamId = m.sideATeamId;
+      rev.status = "ready";
+      matches.push(rev);
+    }
   }
 
   return matches;
@@ -560,7 +745,7 @@ export function computeStandings(
     const a = m.sideATeamId ? map.get(m.sideATeamId) : undefined;
     const b = m.sideBTeamId ? map.get(m.sideBTeamId) : undefined;
 
-    if (m.status === "bye" && a && !b) {
+    if (m.status === "bye" && a && !b && m.bracketSection === "swiss") {
       a.wins += 1;
       a.points += 3;
       continue;
@@ -641,7 +826,6 @@ export function generateNextSwissRound(params: {
   const remaining = [...standings];
   const newMatches: EngineMatch[] = [];
 
-  // Assign bye to lowest-ranked team without a prior bye if odd
   if (remaining.length % 2 === 1) {
     let byeIdx = -1;
     for (let i = remaining.length - 1; i >= 0; i--) {
@@ -675,7 +859,7 @@ export function generateNextSwissRound(params: {
     let oppIdx = remaining.findIndex(
       (b) => !playedPairs.has([a.teamId, b.teamId].sort().join(":")),
     );
-    if (oppIdx === -1) oppIdx = 0; // fallback if rematches unavoidable
+    if (oppIdx === -1) oppIdx = 0;
     const [b] = remaining.splice(oppIdx, 1);
 
     const m = makeBaseMatch({
@@ -727,7 +911,6 @@ export function generateCustomSkeleton(params: {
     matches.push(m);
   }
 
-  // Add one empty Finals target node so custom routing has an immediate destination
   if (pairCount > 1) {
     const finalNode = makeBaseMatch({
       tournamentId: params.tournamentId,
@@ -751,6 +934,7 @@ export function generateBracketForFormat(params: {
   stageId: string;
   teams: EngineTeam[];
   bestOf: number;
+  options?: BracketGenerationOptions;
   now?: string;
 }): EngineMatch[] {
   switch (params.formatType) {
@@ -771,9 +955,6 @@ export function generateBracketForFormat(params: {
   }
 }
 
-/**
- * Checks whether adding edge (sourceMatchId -> targetMatchId) would create a cycle in the DAG.
- */
 export function wouldCreateCycle(
   matches: EngineMatch[],
   sourceMatchId: string,
@@ -811,9 +992,6 @@ function isProtectedDownstream(m: EngineMatch): boolean {
   );
 }
 
-/**
- * Propagate or clear a team inside a target match slot, checking for downstream conflicts.
- */
 function propagateSlotChange(
   map: Map<string, EngineMatch>,
   targetMatchId: string | null,
@@ -831,15 +1009,13 @@ function propagateSlotChange(
 
   const currentSlotTeamId =
     targetSlot === "A" ? target.sideATeamId : target.sideBTeamId;
-  if (currentSlotTeamId === newTeamId) return;
+  if (currentSlotTeamId === newTeamId && !target.isBye) return;
 
-  // Only remove/replace if slot currently matches expected old team or is empty
   if (
     expectedOldTeamId &&
     currentSlotTeamId &&
     currentSlotTeamId !== expectedOldTeamId
   ) {
-    // Another manually placed team sits here; flag if protected
     if (!forceCascade) {
       conflicts.push({
         matchId: target.id,
@@ -861,7 +1037,6 @@ function propagateSlotChange(
     return;
   }
 
-  // If forceCascade and downstream match was completed/live, reset it and cascade further
   const prevWinner = target.winnerTeamId;
   const prevLoser = target.loserTeamId;
 
@@ -882,21 +1057,30 @@ function propagateSlotChange(
     target.status = "pending";
   }
 
-  target.status = deriveStatusFromTeams(
-    target.sideATeamId,
-    target.sideBTeamId,
-    target.status,
-  );
+  if (target.isBye) {
+    // Pass-through bye in Losers Bracket
+    target.winnerTeamId = newTeamId;
+    target.loserTeamId = null;
+    target.status = "bye";
+  } else {
+    target.status = deriveStatusFromTeams(
+      target.sideATeamId,
+      target.sideBTeamId,
+      target.status,
+    );
+  }
   target.updatedAt = now;
   changedMatchIds.add(target.id);
 
-  if (prevWinner) {
+  const nextWinnerToPass = target.isBye ? newTeamId : null;
+
+  if (prevWinner !== nextWinnerToPass) {
     propagateSlotChange(
       map,
       target.winnerNextMatchId,
       target.winnerNextSlot,
       prevWinner,
-      null,
+      nextWinnerToPass,
       forceCascade,
       now,
       conflicts,
@@ -916,6 +1100,76 @@ function propagateSlotChange(
       changedMatchIds,
     );
   }
+}
+
+function handleGrandFinalResetLink(
+  map: Map<string, EngineMatch>,
+  gfMatch: EngineMatch,
+  forceCascade: boolean,
+  now: string,
+  conflicts: CascadeConflict[],
+  changedMatchIds: Set<string>,
+) {
+  const gfReset = gfMatch.winnerNextMatchId
+    ? map.get(gfMatch.winnerNextMatchId)
+    : undefined;
+  if (!gfReset || !isConditionalResetMatch(gfReset)) return false;
+
+  if (isProtectedDownstream(gfReset) && !forceCascade) {
+    conflicts.push({
+      matchId: gfReset.id,
+      matchCode: gfReset.code,
+      status: gfReset.status,
+      reason: `Grand Finals Reset (${gfReset.code}) is already ${gfReset.status}. Updating GF will reset ${gfReset.code}.`,
+    });
+    return true;
+  }
+
+  if (gfMatch.status !== "completed" || !gfMatch.winnerTeamId) {
+    gfReset.sideATeamId = null;
+    gfReset.sideBTeamId = null;
+    gfReset.sideAScore = 0;
+    gfReset.sideBScore = 0;
+    gfReset.winnerTeamId = null;
+    gfReset.loserTeamId = null;
+    gfReset.isBye = false;
+    gfReset.status = "pending";
+    gfReset.updatedAt = now;
+    changedMatchIds.add(gfReset.id);
+    return true;
+  }
+
+  if (gfMatch.winnerTeamId === gfMatch.sideATeamId) {
+    // Winners Bracket champion won GF1 -> no reset needed
+    gfReset.sideATeamId = gfMatch.sideATeamId;
+    gfReset.sideBTeamId = null;
+    gfReset.sideAScore = 0;
+    gfReset.sideBScore = 0;
+    gfReset.winnerTeamId = gfMatch.sideATeamId;
+    gfReset.loserTeamId = null;
+    gfReset.isBye = true;
+    gfReset.status = "bye";
+    gfReset.updatedAt = now;
+    changedMatchIds.add(gfReset.id);
+    return true;
+  }
+
+  // Losers Bracket champion won GF1 -> bracket reset activates!
+  gfReset.sideATeamId = gfMatch.sideATeamId;
+  gfReset.sideBTeamId = gfMatch.sideBTeamId;
+  gfReset.sideAScore = 0;
+  gfReset.sideBScore = 0;
+  gfReset.winnerTeamId = null;
+  gfReset.loserTeamId = null;
+  gfReset.isBye = false;
+  gfReset.status = deriveStatusFromTeams(
+    gfReset.sideATeamId,
+    gfReset.sideBTeamId,
+    "pending",
+  );
+  gfReset.updatedAt = now;
+  changedMatchIds.add(gfReset.id);
+  return true;
 }
 
 export function applyMatchUpdate(params: {
@@ -955,8 +1209,12 @@ export function applyMatchUpdate(params: {
     nextStatus = "completed";
     nextWinnerId = match.sideBTeamId;
     nextLoserId = match.sideATeamId;
-  } else if (nextStatus === "pending" || nextStatus === "ready" || nextStatus === "live" || nextStatus === "disputed") {
-    // Explicit non-completed status (e.g. reset or live play)
+  } else if (
+    nextStatus === "pending" ||
+    nextStatus === "ready" ||
+    nextStatus === "live" ||
+    nextStatus === "disputed"
+  ) {
     if (
       nextStatus === "live" &&
       (match.sideAScore >= winsNeeded || match.sideBScore >= winsNeeded) &&
@@ -980,7 +1238,6 @@ export function applyMatchUpdate(params: {
       nextWinnerId = match.sideBTeamId;
       nextLoserId = match.sideATeamId;
     } else {
-      // Equal score cannot auto-pick winner without override
       nextStatus = "disputed";
     }
   }
@@ -1000,32 +1257,45 @@ export function applyMatchUpdate(params: {
   const conflicts: CascadeConflict[] = [];
   const changedMatchIds = new Set<string>([match.id]);
 
-  if (prevWinner !== match.winnerTeamId) {
-    propagateSlotChange(
+  const handledGfReset =
+    match.code === "GF" &&
+    handleGrandFinalResetLink(
       map,
-      match.winnerNextMatchId,
-      match.winnerNextSlot,
-      prevWinner,
-      match.winnerTeamId,
+      match,
       forceCascade,
       now,
       conflicts,
       changedMatchIds,
     );
-  }
 
-  if (prevLoser !== match.loserTeamId) {
-    propagateSlotChange(
-      map,
-      match.loserNextMatchId,
-      match.loserNextSlot,
-      prevLoser,
-      match.loserTeamId,
-      forceCascade,
-      now,
-      conflicts,
-      changedMatchIds,
-    );
+  if (!handledGfReset) {
+    if (prevWinner !== match.winnerTeamId) {
+      propagateSlotChange(
+        map,
+        match.winnerNextMatchId,
+        match.winnerNextSlot,
+        prevWinner,
+        match.winnerTeamId,
+        forceCascade,
+        now,
+        conflicts,
+        changedMatchIds,
+      );
+    }
+
+    if (prevLoser !== match.loserTeamId) {
+      propagateSlotChange(
+        map,
+        match.loserNextMatchId,
+        match.loserNextSlot,
+        prevLoser,
+        match.loserTeamId,
+        forceCascade,
+        now,
+        conflicts,
+        changedMatchIds,
+      );
+    }
   }
 
   if (conflicts.length > 0 && !forceCascade) {
@@ -1037,9 +1307,11 @@ export function applyMatchUpdate(params: {
     };
   }
 
+  const resolved = resolveByesAndAdvance([...map.values()], changedMatchIds);
+
   return {
     ok: true,
-    matches: [...map.values()],
+    matches: resolved,
     conflicts: [],
     changedMatchIds: [...changedMatchIds],
   };
@@ -1058,11 +1330,15 @@ export function rerouteMatchTarget(params: {
   const forceCascade = Boolean(params.forceCascade);
 
   if (params.nextMatchId && !params.nextSlot) {
-    throw new Error("Destination slot (A or B) is required when selecting a next match.");
+    throw new Error(
+      "Destination slot (A or B) is required when selecting a next match.",
+    );
   }
 
   if (wouldCreateCycle(params.matches, params.matchId, params.nextMatchId)) {
-    throw new Error("Invalid route: this connection would create a cycle in the bracket.");
+    throw new Error(
+      "Invalid route: this connection would create a cycle in the bracket.",
+    );
   }
 
   const map = new Map(params.matches.map((m) => [m.id, { ...m }]));
@@ -1070,7 +1346,9 @@ export function rerouteMatchTarget(params: {
   if (!match) throw new Error("Match not found.");
 
   const oldTargetId =
-    params.branch === "winner" ? match.winnerNextMatchId : match.loserNextMatchId;
+    params.branch === "winner"
+      ? match.winnerNextMatchId
+      : match.loserNextMatchId;
   const oldTargetSlot =
     params.branch === "winner" ? match.winnerNextSlot : match.loserNextSlot;
   const teamToMove =
@@ -1079,7 +1357,6 @@ export function rerouteMatchTarget(params: {
   const conflicts: CascadeConflict[] = [];
   const changedMatchIds = new Set<string>([match.id]);
 
-  // Remove team from old target if match already completed
   if (teamToMove && oldTargetId && oldTargetSlot) {
     propagateSlotChange(
       map,
@@ -1103,7 +1380,6 @@ export function rerouteMatchTarget(params: {
   }
   match.updatedAt = now;
 
-  // Place team into new target if match already completed
   if (teamToMove && params.nextMatchId && params.nextSlot) {
     propagateSlotChange(
       map,
@@ -1127,9 +1403,11 @@ export function rerouteMatchTarget(params: {
     };
   }
 
+  const resolved = resolveByesAndAdvance([...map.values()], changedMatchIds);
+
   return {
     ok: true,
-    matches: [...map.values()],
+    matches: resolved,
     conflicts: [],
     changedMatchIds: [...changedMatchIds],
   };
@@ -1157,13 +1435,64 @@ export function assignOrSwapMatchSlot(params: {
   else match.sideBTeamId = params.teamId;
 
   match.isBye = false;
+  match.winnerTeamId = null;
+  match.loserTeamId = null;
   match.status = deriveStatusFromTeams(
     match.sideATeamId,
     match.sideBTeamId,
     "pending",
   );
   match.updatedAt = now;
-  return [...map.values()];
+  return resolveByesAndAdvance([...map.values()]);
+}
+
+export function swapSlotsAcrossMatches(params: {
+  matches: EngineMatch[];
+  matchAId: string;
+  slotA: SlotSide;
+  matchBId: string;
+  slotB: SlotSide;
+  now?: string;
+}): { matches: EngineMatch[]; changedMatchIds: string[] } {
+  const now = params.now ?? new Date().toISOString();
+  const map = new Map(params.matches.map((m) => [m.id, { ...m }]));
+  const mA = map.get(params.matchAId);
+  const mB = map.get(params.matchBId);
+  if (!mA || !mB) {
+    throw new Error("Match not found for slot swap.");
+  }
+
+  if (isProtectedDownstream(mA)) {
+    throw new Error(
+      `Cannot swap slots on ${mA.code} while status is ${mA.status}. Reset it first.`,
+    );
+  }
+  if (isProtectedDownstream(mB)) {
+    throw new Error(
+      `Cannot swap slots on ${mB.code} while status is ${mB.status}. Reset it first.`,
+    );
+  }
+
+  const teamA = params.slotA === "A" ? mA.sideATeamId : mA.sideBTeamId;
+  const teamB = params.slotB === "A" ? mB.sideATeamId : mB.sideBTeamId;
+
+  if (params.slotA === "A") mA.sideATeamId = teamB;
+  else mA.sideBTeamId = teamB;
+
+  if (params.slotB === "A") mB.sideATeamId = teamA;
+  else mB.sideBTeamId = teamA;
+
+  for (const m of [mA, mB]) {
+    m.isBye = false;
+    m.winnerTeamId = null;
+    m.loserTeamId = null;
+    m.status = deriveStatusFromTeams(m.sideATeamId, m.sideBTeamId, "pending");
+    m.updatedAt = now;
+  }
+
+  const changedMatchIds = new Set<string>([mA.id, mB.id]);
+  const resolved = resolveByesAndAdvance([...map.values()], changedMatchIds);
+  return { matches: resolved, changedMatchIds: [...changedMatchIds] };
 }
 
 export function swapMatchSides(params: {
@@ -1186,4 +1515,51 @@ export function swapMatchSides(params: {
 
   match.updatedAt = now;
   return [...map.values()];
+}
+
+export function deleteMatchNode(params: {
+  matches: EngineMatch[];
+  matchId: string;
+  forceCascade?: boolean;
+  now?: string;
+}): { matches: EngineMatch[]; changedMatchIds: string[]; deletedId: string } {
+  const now = params.now ?? new Date().toISOString();
+  const target = params.matches.find((m) => m.id === params.matchId);
+  if (!target) throw new Error("Match not found.");
+
+  if (isProtectedDownstream(target) && !params.forceCascade) {
+    throw new Error(
+      `Match ${target.code} is ${target.status}. Reset it before deleting.`,
+    );
+  }
+
+  const changedMatchIds = new Set<string>();
+  const remaining: EngineMatch[] = [];
+
+  for (const m of params.matches) {
+    if (m.id === params.matchId) continue;
+    const copy = { ...m };
+    let modified = false;
+    if (copy.winnerNextMatchId === params.matchId) {
+      copy.winnerNextMatchId = null;
+      copy.winnerNextSlot = null;
+      modified = true;
+    }
+    if (copy.loserNextMatchId === params.matchId) {
+      copy.loserNextMatchId = null;
+      copy.loserNextSlot = null;
+      modified = true;
+    }
+    if (modified) {
+      copy.updatedAt = now;
+      changedMatchIds.add(copy.id);
+    }
+    remaining.push(copy);
+  }
+
+  return {
+    matches: resolveByesAndAdvance(remaining, changedMatchIds),
+    changedMatchIds: [...changedMatchIds],
+    deletedId: params.matchId,
+  };
 }
