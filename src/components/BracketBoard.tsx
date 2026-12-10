@@ -316,8 +316,8 @@ function MatchCardContent({
   } ${isDimmedForWire ? "opacity-45" : ""}`;
 
   const topStrip = (
-    <div className="flex items-center justify-between border-b border-arena-rule px-2.5 py-1 text-xs">
-      <div className="flex items-center gap-1.5">
+    <span className="flex items-center justify-between border-b border-arena-rule px-2.5 py-1 text-xs">
+      <span className="flex items-center gap-1.5">
         {editMode ? (
           <button
             type="button"
@@ -342,8 +342,8 @@ function MatchCardContent({
             Custom rule
           </span>
         )}
-      </div>
-      <div className="flex items-center gap-1">
+      </span>
+      <span className="flex items-center gap-1">
         <span
           className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-semibold ${
             STATUS_STYLE[match.status] ?? STATUS_STYLE.pending
@@ -366,12 +366,12 @@ function MatchCardContent({
             <Trash2 className="h-3 w-3" />
           </button>
         )}
-      </div>
-    </div>
+      </span>
+    </span>
   );
 
   const teamRows = (
-    <div className="divide-y divide-arena-rule/70">
+    <span className="block divide-y divide-arena-rule/70">
       {[
         {
           slot: "A" as const,
@@ -394,7 +394,7 @@ function MatchCardContent({
           swapSource?.matchId === match.id && swapSource?.slot === side.slot;
         const rowContent = (
           <>
-            <div className="flex min-w-0 items-center gap-1.5">
+            <span className="flex min-w-0 items-center gap-1.5">
               <span className="w-5 shrink-0 font-mono text-[10px] text-arena-muted">
                 {side.team ? `#${side.team.seed}` : side.slot}
               </span>
@@ -414,7 +414,7 @@ function MatchCardContent({
                   <span className="text-arena-muted">TBD</span>
                 )}
               </span>
-            </div>
+            </span>
             <span
               className={`ml-2 shrink-0 rounded px-1.5 py-0.5 font-display-arena text-base tabular-nums ${
                 side.isWinner
@@ -448,7 +448,7 @@ function MatchCardContent({
         }
 
         return (
-          <div
+          <span
             key={side.slot}
             className={`flex items-center justify-between px-2.5 py-1.5 text-xs ${
               side.isWinner
@@ -457,10 +457,10 @@ function MatchCardContent({
             }`}
           >
             {rowContent}
-          </div>
+          </span>
         );
       })}
-    </div>
+    </span>
   );
 
   const footerStrip = editMode ? (
@@ -522,7 +522,7 @@ function MatchCardContent({
       )}
     </div>
   ) : (
-    <div className="flex items-center justify-between border-t border-arena-rule/70 bg-arena-panel/60 px-2.5 py-0.5 text-[10px] text-arena-muted">
+    <span className="flex items-center justify-between border-t border-arena-rule/70 bg-arena-panel/60 px-2.5 py-0.5 text-[10px] text-arena-muted">
       <span className="truncate">
         {winNext ? `Win to ${winNext.code} (${match.winnerNextSlot})` : "Finals path"}
       </span>
@@ -531,7 +531,7 @@ function MatchCardContent({
           Loss to {loseNext.code} ({match.loserNextSlot})
         </span>
       )}
-    </div>
+    </span>
   );
 
   if (editMode) {

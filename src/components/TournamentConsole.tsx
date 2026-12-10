@@ -974,8 +974,11 @@ export function TournamentConsole({
                   </span>
                   <span className="text-arena-ink-2">{log.summary}</span>
                 </div>
-                <span className="font-mono text-[11px] text-arena-muted">
-                  {new Date(log.createdAt).toLocaleString()}
+                <span className="text-[11px] tabular-nums text-arena-muted">
+                  <span className="font-mono">
+                    {log.createdAt.slice(0, 19).replace("T", " ")}
+                  </span>{" "}
+                  UTC
                 </span>
               </div>
             ))}
