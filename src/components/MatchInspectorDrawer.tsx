@@ -1,9 +1,21 @@
 "use client";
 
 import { useState } from "react";
-import { AlertTriangle, ArrowLeftRight, GitBranch, RotateCcw, Save, ShieldAlert, X } from "lucide-react";
+import {
+  AlertTriangle,
+  ArrowLeftRight,
+  GitBranch,
+  RotateCcw,
+  Save,
+  ShieldAlert,
+  X,
+} from "lucide-react";
 import type { CascadeConflict } from "@/lib/bracket-engine";
-import type { MatchWithGames, TeamWithMembers, TournamentSnapshot } from "@/lib/tournament-service";
+import type {
+  MatchWithGames,
+  TeamWithMembers,
+  TournamentSnapshot,
+} from "@/lib/tournament-service";
 import type { MatchStatus, SlotSide } from "@/db/schema";
 
 interface MatchInspectorDrawerProps {
@@ -99,46 +111,45 @@ export function MatchInspectorDrawer({
   const otherMatches = allMatches.filter((m) => m.id !== match.id);
 
   return (
-    <div className="fixed inset-y-0 right-0 z-50 flex w-full max-w-lg flex-col border-l border-slate-800 bg-[#0b1120] shadow-2xl">
-      <div className="flex items-center justify-between border-b border-slate-800 px-5 py-4">
+    <div className="fixed inset-y-0 right-0 z-50 flex w-full max-w-lg flex-col border-l border-arena-rule-strong bg-arena-panel">
+      <div className="flex items-center justify-between border-b border-arena-rule px-5 py-4">
         <div>
           <div className="flex items-center gap-2">
-            <span className="font-mono text-base font-bold text-cyan-300">
+            <span className="font-display-arena text-2xl text-signal">
               {match.code}
             </span>
-            <span className="rounded bg-slate-800 px-2 py-0.5 text-xs text-slate-300">
-              Round {match.round} • Bo{match.bestOf}
+            <span className="rounded border border-arena-rule bg-arena-card px-2 py-0.5 text-xs font-medium text-arena-ink-2">
+              Round {match.round}, Bo{match.bestOf}
             </span>
           </div>
-          <p className="mt-0.5 text-xs text-slate-400">
+          <p className="mt-0.5 text-xs text-arena-muted">
             {teamA ? teamA.name : "TBD"} vs {teamB ? teamB.name : "TBD"}
           </p>
         </div>
         <button
           type="button"
           onClick={onClose}
-          className="rounded-lg border border-slate-700 p-1.5 text-slate-300 hover:bg-slate-800"
+          aria-label="Close match inspector"
+          className="rounded border border-arena-rule bg-arena-card p-1.5 text-arena-ink-2 hover:bg-arena-elevated"
         >
           <X className="h-4 w-4" />
         </button>
       </div>
 
-      <div className="flex-1 space-y-6 overflow-y-auto p-5">
+      <div className="flex-1 space-y-5 overflow-y-auto p-5">
         {error && (
-          <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 p-3 text-xs text-rose-200">
+          <div className="rounded border border-danger/50 bg-danger-soft p-3 text-xs text-arena-ink">
             {error}
           </div>
         )}
 
         {pendingConflict && (
-          <div className="rounded-xl border border-amber-500/50 bg-amber-500/10 p-4 text-xs text-amber-100">
+          <div className="rounded border border-warn/60 bg-warn-soft p-4 text-xs text-arena-ink">
             <div className="flex items-start gap-2">
-              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warn" />
               <div className="space-y-2">
-                <p className="font-semibold">
-                  Cascade Conflict Detected
-                </p>
-                <ul className="list-disc space-y-1 pl-4 text-amber-200/90">
+                <p className="font-semibold">Cascade Conflict Detected</p>
+                <ul className="list-disc space-y-1 pl-4 text-arena-ink-2">
                   {pendingConflict.conflicts.map((c) => (
                     <li key={c.matchId}>{c.reason}</li>
                   ))}
@@ -148,14 +159,14 @@ export function MatchInspectorDrawer({
                     type="button"
                     disabled={busy}
                     onClick={() => sendMutation(pendingConflict.retryPayload)}
-                    className="rounded-md bg-amber-500 px-3 py-1.5 font-semibold text-slate-950 hover:bg-amber-400"
+                    className="whitespace-nowrap rounded bg-warn px-3 py-1.5 font-semibold text-signal-ink hover:opacity-90"
                   >
-                    Force Reset &amp; Cascade
+                    Force cascade
                   </button>
                   <button
                     type="button"
                     onClick={() => setPendingConflict(null)}
-                    className="rounded-md border border-slate-700 px-3 py-1.5 text-slate-200 hover:bg-slate-800"
+                    className="rounded border border-arena-rule bg-arena-card px-3 py-1.5 text-arena-ink-2 hover:bg-arena-elevated"
                   >
                     Cancel
                   </button>
@@ -165,7 +176,7 @@ export function MatchInspectorDrawer({
           </div>
         )}
 
-        {/* Team Rosters Preview */}
+        {/* Team Rosters */}
         <div className="grid grid-cols-2 gap-3">
           {[
             { label: "Side A", team: teamA },
@@ -173,20 +184,20 @@ export function MatchInspectorDrawer({
           ].map((item) => (
             <div
               key={item.label}
-              className="rounded-lg border border-slate-800 bg-slate-900/60 p-3"
+              className="rounded border border-arena-rule bg-arena-card p-3"
             >
-              <div className="text-[11px] font-medium uppercase text-slate-400">
+              <div className="text-xs font-medium text-arena-muted">
                 {item.label}
               </div>
-              <div className="mt-0.5 truncate text-sm font-semibold text-slate-100">
+              <div className="mt-0.5 truncate text-sm font-semibold text-arena-ink">
                 {item.team ? `#${item.team.seed} ${item.team.name}` : "TBD"}
               </div>
               {item.team && item.team.members.length > 0 && (
-                <ul className="mt-2 space-y-0.5 text-[11px] text-slate-400">
+                <ul className="mt-2 space-y-0.5 text-xs text-arena-muted">
                   {item.team.members.map((m) => (
                     <li key={m.id} className="truncate">
-                      <span className="text-slate-500">
-                        {m.role === "sub" ? "SUB" : `P${m.slotIndex}`}:
+                      <span className="font-mono text-[11px]">
+                        {m.role === "sub" ? "Sub" : `P${m.slotIndex}`}:
                       </span>{" "}
                       {m.gamerTag}
                     </li>
@@ -198,14 +209,14 @@ export function MatchInspectorDrawer({
         </div>
 
         {!isAdmin && (
-          <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-4 text-xs text-slate-300">
-            <p className="font-medium text-slate-200">Spectator View</p>
-            <p className="mt-1 text-slate-400">
-              Current score: {sideAScore} - {sideBScore} ({match.status}).
+          <div className="rounded border border-arena-rule bg-arena-card p-4 text-xs text-arena-ink-2">
+            <p className="font-semibold text-arena-ink">Match summary</p>
+            <p className="mt-1 text-arena-muted">
+              Score: {sideAScore} to {sideBScore} ({match.status}).
               {match.ruleOverride && (
                 <>
                   <br />
-                  Match rule note: {match.ruleOverride}
+                  Rule note: {match.ruleOverride}
                 </>
               )}
             </p>
@@ -215,69 +226,69 @@ export function MatchInspectorDrawer({
         {isAdmin && (
           <>
             {/* Live Score Section */}
-            <section className="space-y-3 rounded-xl border border-slate-800 bg-slate-900/50 p-4">
+            <section className="space-y-3 rounded border border-arena-rule bg-arena-card p-4">
               <div className="flex items-center justify-between">
-                <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
-                  Live Score Control
+                <h4 className="text-sm font-semibold text-arena-ink">
+                  Live score control
                 </h4>
                 <select
                   value={status}
                   onChange={(e) => setStatus(e.target.value as MatchStatus)}
-                  className="rounded-md border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-200"
+                  className="rounded border border-arena-rule bg-arena-panel px-2.5 py-1 text-xs text-arena-ink"
                 >
-                  <option value="pending">pending</option>
-                  <option value="ready">ready</option>
-                  <option value="live">live</option>
-                  <option value="disputed">disputed</option>
-                  <option value="completed">completed</option>
+                  <option value="pending">Pending</option>
+                  <option value="ready">Ready</option>
+                  <option value="live">Live</option>
+                  <option value="disputed">Disputed</option>
+                  <option value="completed">Completed</option>
                 </select>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-3">
-                  <div className="truncate text-xs text-slate-400">
+              <div className="grid grid-cols-2 gap-3 border-t border-arena-rule pt-3">
+                <div className="p-2">
+                  <div className="truncate text-xs text-arena-muted">
                     {teamA?.name ?? "Side A"}
                   </div>
                   <div className="mt-2 flex items-center justify-between">
                     <button
                       type="button"
                       onClick={() => setSideAScore((s) => Math.max(0, s - 1))}
-                      className="h-8 w-8 rounded border border-slate-700 bg-slate-800 text-sm font-bold hover:bg-slate-700"
+                      className="h-8 w-8 rounded border border-arena-rule bg-arena-panel text-sm font-bold hover:bg-arena-elevated"
                     >
                       -
                     </button>
-                    <span className="font-mono text-2xl font-bold tabular-nums text-white">
+                    <span className="font-display-arena text-3xl tabular-nums text-arena-ink">
                       {sideAScore}
                     </span>
                     <button
                       type="button"
                       onClick={() => setSideAScore((s) => s + 1)}
-                      className="h-8 w-8 rounded border border-cyan-500/40 bg-cyan-500/20 text-sm font-bold text-cyan-200 hover:bg-cyan-500/30"
+                      className="h-8 w-8 rounded border border-signal bg-signal-soft text-sm font-bold text-signal hover:bg-signal hover:text-signal-ink"
                     >
                       +
                     </button>
                   </div>
                 </div>
 
-                <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-3">
-                  <div className="truncate text-xs text-slate-400">
+                <div className="border-l border-arena-rule p-2 pl-3">
+                  <div className="truncate text-xs text-arena-muted">
                     {teamB?.name ?? "Side B"}
                   </div>
                   <div className="mt-2 flex items-center justify-between">
                     <button
                       type="button"
                       onClick={() => setSideBScore((s) => Math.max(0, s - 1))}
-                      className="h-8 w-8 rounded border border-slate-700 bg-slate-800 text-sm font-bold hover:bg-slate-700"
+                      className="h-8 w-8 rounded border border-arena-rule bg-arena-panel text-sm font-bold hover:bg-arena-elevated"
                     >
                       -
                     </button>
-                    <span className="font-mono text-2xl font-bold tabular-nums text-white">
+                    <span className="font-display-arena text-3xl tabular-nums text-arena-ink">
                       {sideBScore}
                     </span>
                     <button
                       type="button"
                       onClick={() => setSideBScore((s) => s + 1)}
-                      className="h-8 w-8 rounded border border-cyan-500/40 bg-cyan-500/20 text-sm font-bold text-cyan-200 hover:bg-cyan-500/30"
+                      className="h-8 w-8 rounded border border-signal bg-signal-soft text-sm font-bold text-signal hover:bg-signal hover:text-signal-ink"
                     >
                       +
                     </button>
@@ -297,10 +308,10 @@ export function MatchInspectorDrawer({
                       status,
                     })
                   }
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-500 px-3 py-2 text-xs font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 whitespace-nowrap rounded bg-signal px-3 py-2 text-xs font-bold text-signal-ink hover:bg-signal-hover disabled:opacity-50"
                 >
                   <Save className="h-3.5 w-3.5" />
-                  Save Live Score
+                  Save score
                 </button>
 
                 {teamA && (
@@ -315,10 +326,10 @@ export function MatchInspectorDrawer({
                         overrideWinnerSide: "A",
                       })
                     }
-                    className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-2 text-xs font-medium text-emerald-300 hover:bg-emerald-500/20"
+                    className="inline-flex items-center gap-1 whitespace-nowrap rounded border border-live/50 bg-live-soft px-2.5 py-2 text-xs font-semibold text-live hover:opacity-90"
                   >
                     <ShieldAlert className="h-3.5 w-3.5" />
-                    Force Win: {teamA.tag || teamA.name}
+                    Win: {teamA.tag || teamA.name}
                   </button>
                 )}
 
@@ -334,10 +345,10 @@ export function MatchInspectorDrawer({
                         overrideWinnerSide: "B",
                       })
                     }
-                    className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-2 text-xs font-medium text-emerald-300 hover:bg-emerald-500/20"
+                    className="inline-flex items-center gap-1 whitespace-nowrap rounded border border-live/50 bg-live-soft px-2.5 py-2 text-xs font-semibold text-live hover:opacity-90"
                   >
                     <ShieldAlert className="h-3.5 w-3.5" />
-                    Force Win: {teamB.tag || teamB.name}
+                    Win: {teamB.tag || teamB.name}
                   </button>
                 )}
 
@@ -345,7 +356,7 @@ export function MatchInspectorDrawer({
                   type="button"
                   disabled={busy}
                   onClick={() => sendMutation({ action: "reset_match" })}
-                  className="inline-flex items-center gap-1 rounded-lg border border-slate-700 px-2.5 py-2 text-xs text-slate-300 hover:bg-slate-800"
+                  className="inline-flex items-center gap-1 rounded border border-arena-rule bg-arena-panel px-2.5 py-2 text-xs text-arena-ink-2 hover:bg-arena-elevated"
                 >
                   <RotateCcw className="h-3.5 w-3.5" />
                   Reset
@@ -353,26 +364,26 @@ export function MatchInspectorDrawer({
               </div>
             </section>
 
-            {/* Rules Override */}
-            <section className="space-y-3 rounded-xl border border-slate-800 bg-slate-900/50 p-4">
-              <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
-                Match Rules &amp; Label
+            {/* Match Rules */}
+            <section className="space-y-3 rounded border border-arena-rule bg-arena-card p-4">
+              <h4 className="text-sm font-semibold text-arena-ink">
+                Match rules and code
               </h4>
               <div className="grid grid-cols-2 gap-3">
-                <label className="text-xs text-slate-400">
-                  Match Code
+                <label className="text-xs text-arena-muted">
+                  Match code
                   <input
                     value={matchCode}
                     onChange={(e) => setMatchCode(e.target.value)}
-                    className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100"
+                    className="mt-1 w-full rounded border border-arena-rule bg-arena-panel px-2.5 py-1.5 text-xs text-arena-ink"
                   />
                 </label>
-                <label className="text-xs text-slate-400">
-                  Best-Of Format
+                <label className="text-xs text-arena-muted">
+                  Series format
                   <select
                     value={bestOf}
                     onChange={(e) => setBestOf(Number(e.target.value))}
-                    className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100"
+                    className="mt-1 w-full rounded border border-arena-rule bg-arena-panel px-2.5 py-1.5 text-xs text-arena-ink"
                   >
                     <option value={1}>Best of 1</option>
                     <option value={3}>Best of 3</option>
@@ -381,14 +392,14 @@ export function MatchInspectorDrawer({
                   </select>
                 </label>
               </div>
-              <label className="block text-xs text-slate-400">
-                Per-Match Rule Override / Map Notes
+              <label className="block text-xs text-arena-muted">
+                Rule override or map veto notes
                 <textarea
                   rows={2}
                   value={ruleOverride}
                   onChange={(e) => setRuleOverride(e.target.value)}
-                  placeholder="e.g. Map pool: Ascent, Bind, Haven. Higher seed picks side."
-                  className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100"
+                  placeholder="Optional per-match rule or map pool override"
+                  className="mt-1 w-full rounded border border-arena-rule bg-arena-panel px-2.5 py-1.5 text-xs text-arena-ink"
                 />
               </label>
               <button
@@ -402,39 +413,39 @@ export function MatchInspectorDrawer({
                     code: matchCode.trim() || match.code,
                   })
                 }
-                className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
+                className="rounded border border-arena-rule bg-arena-elevated px-3 py-1.5 text-xs font-semibold text-arena-ink hover:border-arena-rule-strong"
               >
-                Save Match Rules
+                Save match rules
               </button>
             </section>
 
-            {/* Slot Assignment & Swap */}
-            <section className="space-y-3 rounded-xl border border-slate-800 bg-slate-900/50 p-4">
+            {/* Slot Assignment */}
+            <section className="space-y-3 rounded border border-arena-rule bg-arena-card p-4">
               <div className="flex items-center justify-between">
-                <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
-                  Slot Assignment
+                <h4 className="text-sm font-semibold text-arena-ink">
+                  Slot assignment
                 </h4>
                 <button
                   type="button"
                   disabled={busy}
                   onClick={() => sendMutation({ action: "swap_sides" })}
-                  className="inline-flex items-center gap-1 rounded border border-slate-700 px-2 py-1 text-[11px] text-slate-200 hover:bg-slate-800"
+                  className="inline-flex items-center gap-1 rounded border border-arena-rule bg-arena-panel px-2.5 py-1 text-xs text-arena-ink-2 hover:bg-arena-elevated"
                 >
                   <ArrowLeftRight className="h-3 w-3" />
-                  Swap A &harr; B
+                  Swap sides
                 </button>
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="text-[11px] text-slate-400">Side A Team</label>
+                  <label className="text-xs text-arena-muted">Side A</label>
                   <div className="mt-1 flex gap-1.5">
                     <select
                       value={slotAId}
                       onChange={(e) => setSlotAId(e.target.value)}
-                      className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-100"
+                      className="w-full rounded border border-arena-rule bg-arena-panel px-2 py-1.5 text-xs text-arena-ink"
                     >
-                      <option value="">-- Empty / TBD --</option>
+                      <option value="">Empty / TBD</option>
                       {teams.map((t) => (
                         <option key={t.id} value={t.id}>
                           #{t.seed} {t.name}
@@ -451,7 +462,7 @@ export function MatchInspectorDrawer({
                           teamId: slotAId || null,
                         })
                       }
-                      className="rounded-lg border border-slate-700 bg-slate-800 px-2.5 text-xs hover:bg-slate-700"
+                      className="rounded border border-arena-rule bg-arena-elevated px-2.5 text-xs font-medium text-arena-ink hover:border-arena-rule-strong"
                     >
                       Set
                     </button>
@@ -459,14 +470,14 @@ export function MatchInspectorDrawer({
                 </div>
 
                 <div>
-                  <label className="text-[11px] text-slate-400">Side B Team</label>
+                  <label className="text-xs text-arena-muted">Side B</label>
                   <div className="mt-1 flex gap-1.5">
                     <select
                       value={slotBId}
                       onChange={(e) => setSlotBId(e.target.value)}
-                      className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-100"
+                      className="w-full rounded border border-arena-rule bg-arena-panel px-2 py-1.5 text-xs text-arena-ink"
                     >
-                      <option value="">-- Empty / TBD --</option>
+                      <option value="">Empty / TBD</option>
                       {teams.map((t) => (
                         <option key={t.id} value={t.id}>
                           #{t.seed} {t.name}
@@ -483,7 +494,7 @@ export function MatchInspectorDrawer({
                           teamId: slotBId || null,
                         })
                       }
-                      className="rounded-lg border border-slate-700 bg-slate-800 px-2.5 text-xs hover:bg-slate-700"
+                      className="rounded border border-arena-rule bg-arena-elevated px-2.5 text-xs font-medium text-arena-ink hover:border-arena-rule-strong"
                     >
                       Set
                     </button>
@@ -493,24 +504,24 @@ export function MatchInspectorDrawer({
             </section>
 
             {/* Custom DAG Bracket Routing */}
-            <section className="space-y-3 rounded-xl border border-slate-800 bg-slate-900/50 p-4">
+            <section className="space-y-3 rounded border border-arena-rule bg-arena-card p-4">
               <div className="flex items-center gap-1.5">
-                <GitBranch className="h-3.5 w-3.5 text-cyan-400" />
-                <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
-                  Custom Next-Slot Routing (DAG)
+                <GitBranch className="h-4 w-4 text-edge-win" />
+                <h4 className="text-sm font-semibold text-arena-ink">
+                  Next-slot routing
                 </h4>
               </div>
 
               <div className="space-y-2.5">
                 <div className="flex items-end gap-2">
-                  <label className="flex-1 text-[11px] text-slate-400">
-                    Winner Advances To
+                  <label className="flex-1 text-xs text-arena-muted">
+                    Winner advances to
                     <select
                       value={winnerNextMatchId}
                       onChange={(e) => setWinnerNextMatchId(e.target.value)}
-                      className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-100"
+                      className="mt-1 w-full rounded border border-arena-rule bg-arena-panel px-2 py-1.5 text-xs text-arena-ink"
                     >
-                      <option value="">-- None (End of path) --</option>
+                      <option value="">None (end of path)</option>
                       {otherMatches.map((m) => (
                         <option key={m.id} value={m.id}>
                           {m.code} (R{m.round})
@@ -523,7 +534,7 @@ export function MatchInspectorDrawer({
                     onChange={(e) =>
                       setWinnerNextSlot(e.target.value as SlotSide)
                     }
-                    className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-100"
+                    className="rounded border border-arena-rule bg-arena-panel px-2 py-1.5 text-xs text-arena-ink"
                   >
                     <option value="A">Slot A</option>
                     <option value="B">Slot B</option>
@@ -539,21 +550,21 @@ export function MatchInspectorDrawer({
                         nextSlot: winnerNextMatchId ? winnerNextSlot : null,
                       })
                     }
-                    className="rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-medium text-cyan-300 hover:bg-slate-700"
+                    className="rounded border border-edge-win/50 bg-arena-elevated px-3 py-1.5 text-xs font-semibold text-edge-win hover:bg-arena-panel"
                   >
                     Apply
                   </button>
                 </div>
 
                 <div className="flex items-end gap-2">
-                  <label className="flex-1 text-[11px] text-slate-400">
-                    Loser Drops To
+                  <label className="flex-1 text-xs text-arena-muted">
+                    Loser drops to
                     <select
                       value={loserNextMatchId}
                       onChange={(e) => setLoserNextMatchId(e.target.value)}
-                      className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-100"
+                      className="mt-1 w-full rounded border border-arena-rule bg-arena-panel px-2 py-1.5 text-xs text-arena-ink"
                     >
-                      <option value="">-- None (Eliminated) --</option>
+                      <option value="">None (eliminated)</option>
                       {otherMatches.map((m) => (
                         <option key={m.id} value={m.id}>
                           {m.code} (R{m.round})
@@ -566,7 +577,7 @@ export function MatchInspectorDrawer({
                     onChange={(e) =>
                       setLoserNextSlot(e.target.value as SlotSide)
                     }
-                    className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-100"
+                    className="rounded border border-arena-rule bg-arena-panel px-2 py-1.5 text-xs text-arena-ink"
                   >
                     <option value="A">Slot A</option>
                     <option value="B">Slot B</option>
@@ -582,7 +593,7 @@ export function MatchInspectorDrawer({
                         nextSlot: loserNextMatchId ? loserNextSlot : null,
                       })
                     }
-                    className="rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-medium text-amber-300 hover:bg-slate-700"
+                    className="rounded border border-warn/50 bg-arena-elevated px-3 py-1.5 text-xs font-semibold text-warn hover:bg-arena-panel"
                   >
                     Apply
                   </button>

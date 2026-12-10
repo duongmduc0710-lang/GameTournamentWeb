@@ -33,7 +33,7 @@ export default function SpectatorPage({
   return (
     <Suspense
       fallback={
-        <div className="mx-auto max-w-7xl px-6 py-12 text-sm text-slate-400">
+        <div className="mx-auto max-w-[1440px] px-6 py-12 text-sm text-arena-muted">
           Loading live tournament bracket...
         </div>
       }

@@ -1,7 +1,6 @@
 import { Suspense } from "react";
 import Link from "next/link";
 import { connection } from "next/server";
-import { GitBranch, Globe, Radio, ShieldCheck, Table2 } from "lucide-react";
 import { CreateTournamentForm } from "@/components/CreateTournamentForm";
 import { listPublicTournaments } from "@/lib/tournament-service";
 
@@ -11,33 +10,36 @@ async function RecentTournamentsList() {
 
   if (items.length === 0) {
     return (
-      <div className="rounded-xl border border-dashed border-slate-800 bg-slate-900/30 p-6 text-center text-xs text-slate-400">
-        No tournaments created yet. Create your first tournament on the left to test the live bracket &amp; template importer.
+      <div className="rounded border border-dashed border-arena-rule-strong bg-arena-panel p-6 text-center text-xs text-arena-muted">
+        No tournaments created yet. Configure one on the left to test the roster template importer and live SVG bracket graph.
       </div>
     );
   }
 
   return (
-    <div className="space-y-3">
+    <div className="divide-y divide-arena-rule rounded border border-arena-rule bg-arena-panel">
       {items.map((item) => (
         <Link
           key={item.id}
           href={`/t/${item.slug}`}
-          className="block rounded-xl border border-slate-800 bg-slate-900/50 p-4 transition hover:border-cyan-500/50 hover:bg-slate-900"
+          className="flex items-center justify-between gap-4 px-4 py-3.5 transition-colors hover:bg-arena-card"
         >
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-sm font-semibold text-white">
+          <div className="min-w-0">
+            <div className="truncate text-sm font-semibold text-arena-ink">
               {item.title}
-            </span>
-            <span className="rounded-full border border-slate-700 bg-slate-800 px-2 py-0.5 text-[10px] font-medium uppercase text-cyan-300">
-              {item.status}
-            </span>
+            </div>
+            <div className="mt-1 flex flex-wrap gap-3 text-xs text-arena-muted">
+              <span>{item.gameTitle}</span>
+              <span className="font-mono">
+                {item.teamCount} teams ({item.playersPerTeam}v
+                {item.playersPerTeam})
+              </span>
+              <span>{item.formatType.replace("_", " ")}</span>
+            </div>
           </div>
-          <p className="mt-1 text-xs text-slate-400">
-            {item.gameTitle} &bull; {item.teamCount} teams ({item.playersPerTeam}v
-            {item.playersPerTeam}) &bull;{" "}
-            {item.formatType.replace("_", " ")}
-          </p>
+          <span className="shrink-0 rounded border border-arena-rule bg-arena-card px-2 py-0.5 text-xs font-medium text-signal">
+            {item.status}
+          </span>
         </Link>
       ))}
     </div>
@@ -46,62 +48,56 @@ async function RecentTournamentsList() {
 
 export default function HomePage() {
   return (
-    <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-10 sm:px-6">
-      {/* Hero */}
-      <div className="mb-10 flex flex-col justify-between gap-6 border-b border-slate-800/80 pb-8 lg:flex-row lg:items-end">
-        <div className="max-w-2xl space-y-3">
-          <div className="inline-flex items-center gap-2 rounded-full border border-cyan-500/30 bg-cyan-500/10 px-3 py-1 text-xs font-medium text-cyan-300">
-            <Globe className="h-3.5 w-3.5" />
-            Open-Source (MIT) • Free Forever • Global Real-Time Brackets
-          </div>
-          <h1 className="text-3xl font-extrabold tracking-tight text-white sm:text-4xl">
-            OpenBracket Tournament Engine
+    <main className="mx-auto w-full max-w-[1440px] flex-1 px-4 py-8 sm:px-6">
+      {/* Compact Broadcast Header */}
+      <header className="mb-8 flex flex-col justify-between gap-5 border-b-2 border-arena-rule-strong pb-6 lg:flex-row lg:items-end">
+        <div className="max-w-2xl space-y-2">
+          <h1 className="font-display-arena break-words min-w-0 text-4xl text-arena-ink sm:text-5xl">
+            OpenBracket Arena
           </h1>
-          <p className="text-sm leading-relaxed text-slate-300">
-            Host competitive online tournaments with configurable team sizes,
-            tailored Excel/CSV/Google Sheets roster templates, premade or
-            custom DAG winner/loser slot routing, and live zero-reload score &amp;
-            rule overrides.
+          <p className="text-sm leading-relaxed text-arena-ink-2">
+            Run online game tournaments with config-matched Excel and CSV roster
+            imports, live SVG bracket graphs, and instant score and slot
+            overrides.
           </p>
         </div>
 
-        <div className="grid grid-cols-2 gap-3 text-xs sm:grid-cols-4">
-          {[
-            { icon: Table2, label: "Config-Matched XLSX/CSV" },
-            { icon: GitBranch, label: "Custom DAG Slot Routing" },
-            { icon: Radio, label: "SSE Live Spectator Push" },
-            { icon: ShieldCheck, label: "Cascade Conflict Guard" },
-          ].map((feat) => {
-            const Icon = feat.icon;
-            return (
-              <div
-                key={feat.label}
-                className="flex items-center gap-2 rounded-xl border border-slate-800 bg-slate-900/60 px-3 py-2.5 text-slate-200"
-              >
-                <Icon className="h-4 w-4 shrink-0 text-cyan-400" />
-                <span className="font-medium">{feat.label}</span>
-              </div>
-            );
-          })}
-        </div>
-      </div>
+        <dl className="grid grid-cols-2 gap-6 border-t border-arena-rule pt-4 text-xs sm:grid-cols-4 lg:border-t-0 lg:pt-0">
+          <div>
+            <dt className="text-arena-muted">License</dt>
+            <dd className="mt-0.5 font-semibold text-arena-ink">MIT open source</dd>
+          </div>
+          <div>
+            <dt className="text-arena-muted">Templates</dt>
+            <dd className="mt-0.5 font-semibold text-arena-ink">XLSX, CSV, Sheets</dd>
+          </div>
+          <div>
+            <dt className="text-arena-muted">Brackets</dt>
+            <dd className="mt-0.5 font-semibold text-arena-ink">Premade and DAG</dd>
+          </div>
+          <div>
+            <dt className="text-arena-muted">Updates</dt>
+            <dd className="mt-0.5 font-semibold text-live">Live SSE push</dd>
+          </div>
+        </dl>
+      </header>
 
-      {/* Main Grid */}
+      {/* Main Workspace Split */}
       <div className="grid gap-8 lg:grid-cols-12">
         <div className="lg:col-span-7">
           <CreateTournamentForm />
         </div>
 
         <div className="space-y-4 lg:col-span-5">
-          <div className="flex items-center justify-between">
-            <h2 className="text-base font-bold text-white">
-              Public Tournaments (Spectate Live)
+          <div className="flex items-center justify-between border-b border-arena-rule pb-2">
+            <h2 className="font-display-arena text-2xl text-arena-ink">
+              Live and recent tournaments
             </h2>
-            <span className="text-xs text-slate-500">Live updates via SSE</span>
+            <span className="text-xs text-arena-muted">Spectator feeds</span>
           </div>
           <Suspense
             fallback={
-              <div className="rounded-xl border border-slate-800 bg-slate-900/40 p-6 text-xs text-slate-400">
+              <div className="rounded border border-arena-rule bg-arena-panel p-6 text-xs text-arena-muted">
                 Loading tournaments...
               </div>
             }

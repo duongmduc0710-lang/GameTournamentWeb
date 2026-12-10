@@ -16,6 +16,7 @@ import {
 
 const jsonCommitSchema = z.object({
   mode: z.enum(["preview", "commit"]).default("preview"),
+  importBehavior: z.enum(["replace", "append"]).default("replace"),
   googleSheetUrl: z.string().optional(),
   teams: z
     .array(
@@ -57,6 +58,8 @@ export async function POST(
       const formData = await request.formData();
       const file = formData.get("file");
       const mode = formData.get("mode") === "commit" ? "commit" : "preview";
+      const importBehavior =
+        formData.get("importBehavior") === "append" ? "append" : "replace";
 
       if (!(file instanceof File)) {
         throw new ServiceError("Please attach a .csv or .xlsx file.", 400);
@@ -91,6 +94,7 @@ export async function POST(
         token,
         importedTeams: preview.teams,
         sourceLabel: file.name,
+        importBehavior,
       });
       return NextResponse.json({ snapshot, preview });
     }
@@ -104,6 +108,7 @@ export async function POST(
         token,
         importedTeams: parsed.teams,
         sourceLabel: "Verified Import Preview",
+        importBehavior: parsed.importBehavior,
       });
       return NextResponse.json({ snapshot });
     }
@@ -143,6 +148,7 @@ export async function POST(
         token,
         importedTeams: preview.teams,
         sourceLabel: "Google Sheets",
+        importBehavior: parsed.importBehavior,
       });
       return NextResponse.json({ snapshot, preview });
     }

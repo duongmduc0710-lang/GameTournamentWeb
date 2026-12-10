@@ -408,21 +408,85 @@ export async function replaceImportedTeams(params: {
     members: ParsedRosterMember[];
   }>;
   sourceLabel: string;
+  importBehavior?: "replace" | "append";
 }) {
   const t = await requireAdminTournament(params.slug, params.token);
   const db = getDb();
   const now = new Date().toISOString();
+  const behavior = params.importBehavior ?? "replace";
 
-  const existingMatches = await db
-    .select({ id: matches.id })
-    .from(matches)
-    .where(eq(matches.tournamentId, t.id));
+  const existingTeams = await db
+    .select()
+    .from(teams)
+    .where(eq(teams.tournamentId, t.id));
 
-  if (existingMatches.length > 0) {
-    throw new ServiceError(
-      "Clear or regenerate the bracket after modifying the full team roster, or add/edit teams individually.",
-      409,
+  if (behavior === "append") {
+    if (existingTeams.length + params.importedTeams.length > t.teamCount) {
+      throw new ServiceError(
+        `Appending ${params.importedTeams.length} teams to ${existingTeams.length} existing teams exceeds the ${t.teamCount}-team limit.`,
+        400,
+      );
+    }
+
+    const existingNames = new Set(
+      existingTeams.map((tm) => tm.name.trim().toLowerCase()),
     );
+    let nextSeed = existingTeams.reduce((mx, tm) => Math.max(mx, tm.seed), 0) + 1;
+
+    for (const item of params.importedTeams) {
+      const nameTrimmed = item.name.trim();
+      if (existingNames.has(nameTrimmed.toLowerCase())) {
+        throw new ServiceError(
+          `Team "${nameTrimmed}" already exists in this tournament.`,
+          400,
+        );
+      }
+      existingNames.add(nameTrimmed.toLowerCase());
+
+      const teamId = newId();
+      await db.insert(teams).values({
+        id: teamId,
+        tournamentId: t.id,
+        seed: nextSeed++,
+        name: nameTrimmed,
+        tag: item.tag.trim() || nameTrimmed.slice(0, 4).toUpperCase(),
+        checkedIn: true,
+        createdAt: now,
+      });
+
+      for (const m of item.members) {
+        await db.insert(teamMembers).values({
+          id: newId(),
+          teamId,
+          slotIndex: m.slotIndex,
+          role: m.role,
+          gamerTag: m.gamerTag.trim(),
+          contact: "",
+        });
+      }
+    }
+
+    if (t.status === "setup" && existingTeams.length + params.importedTeams.length >= 2) {
+      await db
+        .update(tournaments)
+        .set({ status: "ready", updatedAt: now })
+        .where(eq(tournaments.id, t.id));
+    }
+
+    await addAuditLog({
+      tournamentId: t.id,
+      action: "IMPORT_TEAMS",
+      summary: `Added ${params.importedTeams.length} teams from ${params.sourceLabel}.`,
+      payload: { count: params.importedTeams.length, source: params.sourceLabel, behavior },
+    });
+
+    publishTournamentEvent({
+      type: "teams.updated",
+      tournamentSlug: params.slug,
+      timestamp: now,
+    });
+
+    return getTournamentSnapshot(params.slug, params.token);
   }
 
   if (params.importedTeams.length > t.teamCount) {
@@ -432,6 +496,9 @@ export async function replaceImportedTeams(params: {
     );
   }
 
+  // If replacing full roster while a bracket exists, clear previous matches/stages cleanly
+  await db.delete(matches).where(eq(matches.tournamentId, t.id));
+  await db.delete(stages).where(eq(stages.tournamentId, t.id));
   await db.delete(teams).where(eq(teams.tournamentId, t.id));
 
   for (let i = 0; i < params.importedTeams.length; i++) {
@@ -459,10 +526,10 @@ export async function replaceImportedTeams(params: {
     }
   }
 
-  if (t.status === "setup" && params.importedTeams.length >= 2) {
+  if (params.importedTeams.length >= 2) {
     await db
       .update(tournaments)
-      .set({ status: "ready", updatedAt: now })
+      .set({ status: "ready", configLocked: false, updatedAt: now })
       .where(eq(tournaments.id, t.id));
   }
 
@@ -470,7 +537,7 @@ export async function replaceImportedTeams(params: {
     tournamentId: t.id,
     action: "IMPORT_TEAMS",
     summary: `Imported ${params.importedTeams.length} teams from ${params.sourceLabel}.`,
-    payload: { count: params.importedTeams.length, source: params.sourceLabel },
+    payload: { count: params.importedTeams.length, source: params.sourceLabel, behavior },
   });
 
   publishTournamentEvent({
@@ -586,6 +653,18 @@ export async function deleteTeam(
     throw new ServiceError("Team not found.", 404);
   }
   await db.delete(teams).where(eq(teams.id, teamId));
+  const affectedMatches = await db
+    .select()
+    .from(matches)
+    .where(eq(matches.tournamentId, t.id));
+  for (const m of affectedMatches) {
+    if (m.status === "ready" && (!m.sideATeamId || !m.sideBTeamId)) {
+      await db
+        .update(matches)
+        .set({ status: "pending", updatedAt: new Date().toISOString() })
+        .where(eq(matches.id, m.id));
+    }
+  }
   await addAuditLog({
     tournamentId: t.id,
     action: "DELETE_TEAM",

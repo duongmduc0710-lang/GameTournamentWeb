@@ -30,6 +30,14 @@ interface TournamentConsoleProps {
 
 type TabKey = "bracket" | "teams" | "rules" | "standings" | "audit";
 
+const FORMAT_LABELS: Record<FormatType, string> = {
+  single_elimination: "Single Elimination",
+  double_elimination: "Double Elimination",
+  round_robin: "Round Robin",
+  swiss: "Swiss System",
+  custom: "Custom DAG",
+};
+
 export function TournamentConsole({
   initialSnapshot,
   mode,
@@ -76,7 +84,6 @@ export function TournamentConsole({
   const slug = snapshot.tournament.slug;
   const isAdmin = mode === "admin" && snapshot.isAdmin;
 
-  // Persist or recover token asynchronously from localStorage
   useEffect(() => {
     if (mode !== "admin") return;
     if (initialToken) {
@@ -288,107 +295,144 @@ export function TournamentConsole({
     setTimeout(() => setCopiedKey(null), 2000);
   }
 
+  const liveMatchCount = snapshot.matches.filter(
+    (m) => m.status === "live",
+  ).length;
+
   return (
-    <div className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6">
-      {/* Top Bar */}
-      <div className="mb-6 flex flex-wrap items-start justify-between gap-4 rounded-2xl border border-slate-800 bg-slate-900/70 p-5">
-        <div>
-          <div className="flex flex-wrap items-center gap-2">
+    <div className="mx-auto w-full max-w-[1440px] px-4 py-6 sm:px-6">
+      {/* Arena Header Banner */}
+      <header className="mb-6 rounded border border-arena-rule bg-arena-panel">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-arena-rule px-5 py-3">
+          <div className="flex flex-wrap items-center gap-3 text-xs">
             <Link
               href="/"
-              className="text-xs font-medium text-cyan-400 hover:underline"
+              className="font-semibold text-signal hover:underline"
             >
-              &larr; OpenBracket Home
+              OpenBracket Arena
             </Link>
-            <span className="text-slate-600">/</span>
-            <span className="rounded-full border border-slate-700 bg-slate-800 px-2.5 py-0.5 text-[11px] font-medium uppercase text-slate-300">
+            <span className="text-arena-rule-strong">/</span>
+            <span className="font-medium text-arena-ink-2">
               {snapshot.tournament.gameTitle}
             </span>
-            <span className="rounded-full border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-0.5 text-[11px] font-medium uppercase text-cyan-300">
-              {snapshot.tournament.formatType.replace("_", " ")}
-            </span>
             <span
-              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${
+              role="status"
+              className={`inline-flex items-center gap-1.5 rounded border px-2 py-0.5 font-medium ${
                 sseConnected
-                  ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
-                  : "border-slate-700 bg-slate-800 text-slate-400"
+                  ? "border-live/50 bg-live-soft text-live"
+                  : "border-arena-rule bg-arena-card text-arena-muted"
               }`}
             >
               <Radio className="h-3 w-3" />
-              {sseConnected ? "Live Sync" : "Connecting..."}
+              {sseConnected ? "Live feed connected" : "Connecting"}
             </span>
+            {liveMatchCount > 0 && (
+              <span className="rounded bg-signal px-2 py-0.5 text-[11px] font-bold text-signal-ink">
+                {liveMatchCount} live now
+              </span>
+            )}
           </div>
 
-          <h1 className="mt-2 text-2xl font-bold tracking-tight text-white">
-            {snapshot.tournament.title}
-          </h1>
-          <p className="mt-1 text-xs text-slate-400">
-            {snapshot.teams.length}/{snapshot.tournament.teamCount} teams •{" "}
-            {snapshot.tournament.playersPerTeam}v
-            {snapshot.tournament.playersPerTeam}
-            {snapshot.tournament.subsPerTeam > 0
-              ? ` (+${snapshot.tournament.subsPerTeam} subs)`
-              : ""}{" "}
-            • Default Bo{snapshot.tournament.defaultBestOf} • Timezone:{" "}
-            {snapshot.tournament.timezone}
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => copyShareLink("spec")}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-700"
-          >
-            {copiedKey === "spec" ? (
-              <Check className="h-3.5 w-3.5 text-emerald-400" />
-            ) : (
-              <Copy className="h-3.5 w-3.5" />
-            )}
-            Copy Spectator Link
-          </button>
-
-          {isAdmin && (
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => copyShareLink("admin")}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs font-semibold text-amber-200 hover:bg-amber-500/20"
+              onClick={() => copyShareLink("spec")}
+              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded border border-arena-rule bg-arena-card px-3 py-1.5 text-xs font-medium text-arena-ink-2 hover:bg-arena-elevated"
             >
-              <Shield className="h-3.5 w-3.5" />
-              {copiedKey === "admin" ? "Copied Admin URL!" : "Copy Admin Link"}
+              {copiedKey === "spec" ? (
+                <Check className="h-3.5 w-3.5 text-live" />
+              ) : (
+                <Copy className="h-3.5 w-3.5" />
+              )}
+              {copiedKey === "spec" ? "Copied link" : "Share spectator link"}
             </button>
-          )}
+
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => copyShareLink("admin")}
+                className="inline-flex items-center gap-1.5 whitespace-nowrap rounded border border-signal/50 bg-signal-soft px-3 py-1.5 text-xs font-semibold text-signal hover:bg-signal hover:text-signal-ink"
+              >
+                <Shield className="h-3.5 w-3.5" />
+                {copiedKey === "admin" ? "Copied admin URL" : "Copy admin link"}
+              </button>
+            )}
+          </div>
         </div>
-      </div>
+
+        <div className="flex flex-wrap items-end justify-between gap-4 px-5 py-4">
+          <h1 className="font-display-arena min-w-0 text-3xl text-arena-ink sm:text-4xl">
+            {snapshot.tournament.title}
+          </h1>
+
+          <dl className="flex flex-wrap gap-6 text-xs">
+            <div>
+              <dt className="text-arena-muted">Format</dt>
+              <dd className="mt-0.5 font-semibold text-arena-ink">
+                {FORMAT_LABELS[snapshot.tournament.formatType]}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-arena-muted">Teams</dt>
+              <dd className="mt-0.5 font-mono font-semibold tabular-nums text-arena-ink">
+                {snapshot.teams.length}/{snapshot.tournament.teamCount}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-arena-muted">Roster</dt>
+              <dd className="mt-0.5 font-semibold tabular-nums text-arena-ink">
+                {snapshot.tournament.playersPerTeam}v
+                {snapshot.tournament.playersPerTeam}
+                {snapshot.tournament.subsPerTeam > 0
+                  ? ` +${snapshot.tournament.subsPerTeam} sub`
+                  : ""}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-arena-muted">Series</dt>
+              <dd className="mt-0.5 font-semibold text-arena-ink">
+                Bo{snapshot.tournament.defaultBestOf}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-arena-muted">Timezone</dt>
+              <dd className="mt-0.5 font-mono text-arena-ink-2">
+                {snapshot.tournament.timezone}
+              </dd>
+            </div>
+          </dl>
+        </div>
+      </header>
 
       {mode === "admin" && !snapshot.isAdmin && (
-        <div className="mb-6 rounded-xl border border-rose-500/40 bg-rose-500/10 p-4 text-xs text-rose-200">
+        <div className="mb-6 rounded border border-danger/50 bg-danger-soft p-4 text-xs text-arena-ink">
           Admin token missing or invalid. Open this page with the secret{" "}
-          <code>?token=...</code> link provided at creation to unlock live editing.
+          <code className="font-mono">?token=...</code> link provided when the
+          tournament was created to edit brackets and scores.
         </div>
       )}
 
       {error && (
-        <div className="mb-4 rounded-xl border border-rose-500/40 bg-rose-500/10 p-3 text-xs text-rose-200">
+        <div className="mb-4 rounded border border-danger/50 bg-danger-soft p-3 text-xs text-arena-ink">
           {error}
         </div>
       )}
 
-      {/* Navigation Tabs */}
-      <div className="mb-6 flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-3">
-        <div className="flex flex-wrap gap-2">
+      {/* Console Tabs & Primary Bracket Controls */}
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-3 border-b border-arena-rule pb-3">
+        <nav aria-label="Tournament views" className="flex flex-wrap gap-2">
           {[
-            { key: "bracket", label: "Live Bracket", icon: GitBranch },
+            { key: "bracket", label: "Live bracket", icon: GitBranch },
             {
               key: "teams",
-              label: `Teams & Import (${snapshot.teams.length}/${snapshot.tournament.teamCount})`,
+              label: `Teams (${snapshot.teams.length}/${snapshot.tournament.teamCount})`,
               icon: Users,
             },
             { key: "standings", label: "Standings", icon: ListOrdered },
-            { key: "rules", label: "Rules & Settings", icon: Settings },
+            { key: "rules", label: "Rules and settings", icon: Settings },
             {
               key: "audit",
-              label: `Audit Log (${snapshot.auditLogs.length})`,
+              label: `Audit log (${snapshot.auditLogs.length})`,
               icon: History,
             },
           ].map((tab) => {
@@ -399,10 +443,10 @@ export function TournamentConsole({
                 key={tab.key}
                 type="button"
                 onClick={() => setActiveTab(tab.key as TabKey)}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-medium transition ${
+                className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded px-3.5 py-2 text-xs font-semibold ${
                   active
-                    ? "bg-cyan-500 text-slate-950 font-semibold"
-                    : "border border-slate-800 bg-slate-900/60 text-slate-300 hover:bg-slate-800"
+                    ? "bg-signal text-signal-ink"
+                    : "border border-arena-rule bg-arena-panel text-arena-ink-2 hover:bg-arena-card"
                 }`}
               >
                 <Icon className="h-3.5 w-3.5" />
@@ -410,7 +454,7 @@ export function TournamentConsole({
               </button>
             );
           })}
-        </div>
+        </nav>
 
         {isAdmin && activeTab === "bracket" && (
           <div className="flex flex-wrap items-center gap-2">
@@ -418,12 +462,12 @@ export function TournamentConsole({
               type="button"
               disabled={busy || snapshot.teams.length < 2}
               onClick={handleGenerateBracket}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded bg-live px-3.5 py-2 text-xs font-bold text-live-ink hover:opacity-90 disabled:opacity-50"
             >
               <Play className="h-3.5 w-3.5" />
               {snapshot.matches.length > 0
-                ? "Regenerate Bracket"
-                : "Generate Bracket"}
+                ? "Regenerate bracket"
+                : "Generate bracket"}
             </button>
 
             {snapshot.tournament.formatType === "swiss" &&
@@ -432,10 +476,10 @@ export function TournamentConsole({
                   type="button"
                   disabled={busy}
                   onClick={handleNextSwissRound}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-3 py-2 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/25"
+                  className="inline-flex items-center gap-1.5 whitespace-nowrap rounded border border-signal/50 bg-signal-soft px-3 py-2 text-xs font-semibold text-signal hover:bg-signal hover:text-signal-ink"
                 >
                   <Trophy className="h-3.5 w-3.5" />
-                  Pair Next Swiss Round
+                  Pair next Swiss round
                 </button>
               )}
           </div>
@@ -456,25 +500,25 @@ export function TournamentConsole({
           {isAdmin && (
             <form
               onSubmit={handleAddCustomMatch}
-              className="flex flex-wrap items-end gap-3 rounded-xl border border-slate-800 bg-slate-900/40 p-4"
+              className="flex flex-wrap items-end gap-3 rounded border border-arena-rule bg-arena-panel p-4"
             >
-              <label className="text-xs text-slate-400">
-                Custom Match Code
+              <label className="text-xs text-arena-muted">
+                Custom match code
                 <input
                   required
                   value={customCode}
                   onChange={(e) => setCustomCode(e.target.value)}
-                  className="mt-1 block w-36 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100"
+                  className="mt-1 block w-36 rounded border border-arena-rule bg-arena-card px-2.5 py-1.5 text-xs text-arena-ink"
                 />
               </label>
-              <label className="text-xs text-slate-400">
+              <label className="text-xs text-arena-muted">
                 Section
                 <select
                   value={customSection}
                   onChange={(e) =>
                     setCustomSection(e.target.value as BracketSection)
                   }
-                  className="mt-1 block rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100"
+                  className="mt-1 block rounded border border-arena-rule bg-arena-card px-2.5 py-1.5 text-xs text-arena-ink"
                 >
                   <option value="custom">Custom</option>
                   <option value="winners">Winners</option>
@@ -482,7 +526,7 @@ export function TournamentConsole({
                   <option value="grand_final">Finals</option>
                 </select>
               </label>
-              <label className="text-xs text-slate-400">
+              <label className="text-xs text-arena-muted">
                 Round
                 <input
                   type="number"
@@ -490,16 +534,16 @@ export function TournamentConsole({
                   max={32}
                   value={customRound}
                   onChange={(e) => setCustomRound(Number(e.target.value))}
-                  className="mt-1 block w-20 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100"
+                  className="mt-1 block w-20 rounded border border-arena-rule bg-arena-card px-2.5 py-1.5 text-xs text-arena-ink"
                 />
               </label>
               <button
                 type="submit"
                 disabled={busy}
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-semibold text-cyan-300 hover:bg-slate-700"
+                className="inline-flex items-center gap-1 whitespace-nowrap rounded border border-arena-rule bg-arena-card px-3.5 py-1.5 text-xs font-semibold text-arena-ink hover:border-arena-rule-strong hover:bg-arena-elevated"
               >
                 <Plus className="h-3.5 w-3.5" />
-                Add Custom Match Node
+                Add match node
               </button>
             </form>
           )}
@@ -515,50 +559,50 @@ export function TournamentConsole({
       )}
 
       {activeTab === "standings" && (
-        <div className="overflow-hidden rounded-xl border border-slate-800 bg-slate-900/50">
+        <div className="overflow-x-auto rounded border border-arena-rule bg-arena-panel">
           <table className="w-full text-left text-xs">
-            <thead className="border-b border-slate-800 bg-slate-950/60 text-[11px] uppercase text-slate-400">
+            <thead className="border-b border-arena-rule bg-arena-card text-arena-muted">
               <tr>
-                <th className="px-4 py-3">Rank</th>
-                <th className="px-4 py-3">Team</th>
-                <th className="px-4 py-3">W</th>
-                <th className="px-4 py-3">L</th>
-                <th className="px-4 py-3">D</th>
-                <th className="px-4 py-3">Game Diff</th>
-                <th className="px-4 py-3">Buchholz</th>
-                <th className="px-4 py-3">Points</th>
+                <th className="px-4 py-3 font-medium">Rank</th>
+                <th className="px-4 py-3 font-medium">Team</th>
+                <th className="px-4 py-3 font-medium">Wins</th>
+                <th className="px-4 py-3 font-medium">Losses</th>
+                <th className="px-4 py-3 font-medium">Draws</th>
+                <th className="px-4 py-3 font-medium">Game diff</th>
+                <th className="px-4 py-3 font-medium">Buchholz</th>
+                <th className="px-4 py-3 font-medium">Points</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-800">
+            <tbody className="divide-y divide-arena-rule">
               {snapshot.standings.map((st, idx) => (
                 <tr key={st.teamId}>
-                  <td className="px-4 py-3 font-mono text-slate-400">
+                  <td className="px-4 py-3 font-mono text-arena-muted">
                     #{idx + 1}
                   </td>
-                  <td className="px-4 py-3 font-medium text-slate-100">
+                  <td className="px-4 py-3 font-semibold text-arena-ink">
                     {st.tag && (
-                      <span className="mr-1.5 font-mono text-cyan-400">
-                        [{st.tag}]
+                      <span className="mr-1.5 font-display-arena text-sm text-signal">
+                        {st.tag}
                       </span>
                     )}
                     {st.name}
                   </td>
-                  <td className="px-4 py-3 font-mono tabular-nums text-emerald-300">
+                  <td className="px-4 py-3 font-mono tabular-nums text-live">
                     {st.wins}
                   </td>
-                  <td className="px-4 py-3 font-mono tabular-nums text-rose-300">
+                  <td className="px-4 py-3 font-mono tabular-nums text-danger">
                     {st.losses}
                   </td>
-                  <td className="px-4 py-3 font-mono tabular-nums text-slate-400">
+                  <td className="px-4 py-3 font-mono tabular-nums text-arena-muted">
                     {st.draws}
                   </td>
-                  <td className="px-4 py-3 font-mono tabular-nums text-slate-200">
+                  <td className="px-4 py-3 font-mono tabular-nums text-arena-ink-2">
                     {st.gameDiff > 0 ? `+${st.gameDiff}` : st.gameDiff}
                   </td>
-                  <td className="px-4 py-3 font-mono tabular-nums text-slate-400">
+                  <td className="px-4 py-3 font-mono tabular-nums text-arena-muted">
                     {st.buchholz}
                   </td>
-                  <td className="px-4 py-3 font-mono font-bold tabular-nums text-cyan-300">
+                  <td className="px-4 py-3 font-display-arena text-lg tabular-nums text-signal">
                     {st.points}
                   </td>
                 </tr>
@@ -569,67 +613,67 @@ export function TournamentConsole({
       )}
 
       {activeTab === "rules" && (
-        <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-5">
+        <div className="rounded border border-arena-rule bg-arena-panel p-5">
           {isAdmin ? (
             <form onSubmit={handleSaveConfig} className="space-y-4">
               <div className="grid gap-4 sm:grid-cols-2">
-                <label className="text-xs text-slate-400">
-                  Tournament Title
+                <label className="text-xs text-arena-muted">
+                  Tournament title
                   <input
                     required
                     value={title}
                     onChange={(e) => setTitle(e.target.value)}
-                    className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100"
+                    className="mt-1 w-full rounded border border-arena-rule bg-arena-card px-3 py-2 text-sm text-arena-ink"
                   />
                 </label>
-                <label className="text-xs text-slate-400">
-                  Game Title
+                <label className="text-xs text-arena-muted">
+                  Game title
                   <input
                     required
                     value={gameTitle}
                     onChange={(e) => setGameTitle(e.target.value)}
-                    className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100"
+                    className="mt-1 w-full rounded border border-arena-rule bg-arena-card px-3 py-2 text-sm text-arena-ink"
                   />
                 </label>
-                <label className="text-xs text-slate-400">
-                  Number of Teams
+                <label className="text-xs text-arena-muted">
+                  Number of teams
                   <input
                     type="number"
                     min={2}
                     max={128}
                     value={teamCount}
                     onChange={(e) => setTeamCount(Number(e.target.value))}
-                    className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100"
+                    className="mt-1 w-full rounded border border-arena-rule bg-arena-card px-3 py-2 text-sm text-arena-ink"
                   />
                 </label>
-                <label className="text-xs text-slate-400">
-                  Players per Team
+                <label className="text-xs text-arena-muted">
+                  Players per team
                   <input
                     type="number"
                     min={1}
                     max={12}
                     value={playersPerTeam}
                     onChange={(e) => setPlayersPerTeam(Number(e.target.value))}
-                    className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100"
+                    className="mt-1 w-full rounded border border-arena-rule bg-arena-card px-3 py-2 text-sm text-arena-ink"
                   />
                 </label>
-                <label className="text-xs text-slate-400">
-                  Substitutes per Team
+                <label className="text-xs text-arena-muted">
+                  Substitutes per team
                   <input
                     type="number"
                     min={0}
                     max={6}
                     value={subsPerTeam}
                     onChange={(e) => setSubsPerTeam(Number(e.target.value))}
-                    className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100"
+                    className="mt-1 w-full rounded border border-arena-rule bg-arena-card px-3 py-2 text-sm text-arena-ink"
                   />
                 </label>
-                <label className="text-xs text-slate-400">
-                  Bracket Format
+                <label className="text-xs text-arena-muted">
+                  Bracket format
                   <select
                     value={formatType}
                     onChange={(e) => setFormatType(e.target.value as FormatType)}
-                    className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100"
+                    className="mt-1 w-full rounded border border-arena-rule bg-arena-card px-3 py-2 text-sm text-arena-ink"
                   >
                     <option value="single_elimination">
                       Single Elimination
@@ -642,12 +686,12 @@ export function TournamentConsole({
                     <option value="custom">Custom DAG</option>
                   </select>
                 </label>
-                <label className="text-xs text-slate-400">
-                  Default Series (Best-Of)
+                <label className="text-xs text-arena-muted">
+                  Default series length
                   <select
                     value={defaultBestOf}
                     onChange={(e) => setDefaultBestOf(Number(e.target.value))}
-                    className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100"
+                    className="mt-1 w-full rounded border border-arena-rule bg-arena-card px-3 py-2 text-sm text-arena-ink"
                   >
                     <option value={1}>Best of 1</option>
                     <option value={3}>Best of 3</option>
@@ -657,28 +701,30 @@ export function TournamentConsole({
                 </label>
               </div>
 
-              <label className="block text-xs text-slate-400">
-                Tournament Rulebook (editable live anytime)
+              <label className="block text-xs text-arena-muted">
+                Tournament rulebook
                 <textarea
                   rows={6}
                   value={rulesText}
                   onChange={(e) => setRulesText(e.target.value)}
-                  className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100"
+                  className="mt-1 w-full rounded border border-arena-rule bg-arena-card px-3 py-2 text-sm text-arena-ink"
                 />
               </label>
 
               <button
                 type="submit"
                 disabled={busy}
-                className="rounded-lg bg-cyan-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-50"
+                className="whitespace-nowrap rounded bg-signal px-4 py-2 text-xs font-bold text-signal-ink hover:bg-signal-hover disabled:opacity-50"
               >
-                Save Settings &amp; Rules Live
+                Save rules and settings
               </button>
             </form>
           ) : (
-            <div className="space-y-3 text-sm text-slate-300">
-              <h3 className="font-semibold text-white">Tournament Rules</h3>
-              <p className="whitespace-pre-wrap text-slate-300">
+            <div className="space-y-3 text-sm text-arena-ink-2">
+              <h3 className="font-display-arena text-xl text-arena-ink">
+                Tournament rules
+              </h3>
+              <p className="whitespace-pre-wrap text-arena-ink-2">
                 {snapshot.tournament.rulesText ||
                   "No custom rulebook text provided."}
               </p>
@@ -688,20 +734,20 @@ export function TournamentConsole({
       )}
 
       {activeTab === "audit" && (
-        <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-4">
+        <div className="rounded border border-arena-rule bg-arena-panel p-4">
           <div className="space-y-2">
             {snapshot.auditLogs.map((log) => (
               <div
                 key={log.id}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800/80 bg-slate-950/60 px-3 py-2 text-xs"
+                className="flex flex-wrap items-center justify-between gap-2 rounded border border-arena-rule bg-arena-card px-3 py-2 text-xs"
               >
-                <div>
-                  <span className="mr-2 rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-cyan-300">
+                <div className="flex items-center gap-2">
+                  <span className="rounded border border-arena-rule bg-arena-panel px-1.5 py-0.5 font-mono text-[11px] text-signal">
                     {log.action}
                   </span>
-                  <span className="text-slate-200">{log.summary}</span>
+                  <span className="text-arena-ink-2">{log.summary}</span>
                 </div>
-                <span className="font-mono text-[11px] text-slate-500">
+                <span className="font-mono text-[11px] text-arena-muted">
                   {new Date(log.createdAt).toLocaleString()}
                 </span>
               </div>

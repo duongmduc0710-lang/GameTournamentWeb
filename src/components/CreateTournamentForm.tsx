@@ -2,7 +2,6 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowRight, Sparkles } from "lucide-react";
 import type { FormatType } from "@/db/schema";
 
 export function CreateTournamentForm() {
@@ -15,7 +14,7 @@ export function CreateTournamentForm() {
   const [defaultBestOf, setDefaultBestOf] = useState(3);
   const [formatType, setFormatType] = useState<FormatType>("single_elimination");
   const [rulesText, setRulesText] = useState(
-    "1. Check-in closes 15 minutes before start.\n2. Higher seed hosts or picks side.\n3. Upload end-of-game screenshot in case of dispute.",
+    "1. Check-in closes 15 minutes before start.\n2. Higher seed hosts or selects side.\n3. Keep end-of-game screenshots for any score review.",
   );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -54,7 +53,7 @@ export function CreateTournamentForm() {
         const slug = data.snapshot.tournament.slug;
         localStorage.setItem(`openbracket:token:${slug}`, data.adminToken);
       } catch {
-        // ignore
+        // ignore storage errors
       }
 
       router.push(data.adminPath);
@@ -68,55 +67,52 @@ export function CreateTournamentForm() {
   return (
     <form
       onSubmit={handleSubmit}
-      className="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/70 p-6 shadow-xl"
+      className="space-y-4 rounded border border-arena-rule bg-arena-panel p-5"
     >
-      <div className="flex items-center justify-between">
-        <div>
-          <h2 className="text-lg font-bold text-white">
-            Step 1: Configure Tournament
-          </h2>
-          <p className="text-xs text-slate-400">
-            Setting team count &amp; roster size unlocks tailored Excel/CSV template export and import.
-          </p>
-        </div>
-        <Sparkles className="h-5 w-5 text-cyan-400" />
+      <div className="border-b border-arena-rule pb-3">
+        <h2 className="font-display-arena text-2xl text-arena-ink">
+          Create tournament
+        </h2>
+        <p className="mt-1 text-xs text-arena-muted">
+          Set your format and team size first. Roster template download and import open once saved.
+        </p>
       </div>
 
       {error && (
-        <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 p-3 text-xs text-rose-200">
+        <div className="rounded border border-danger/50 bg-danger-soft p-3 text-xs text-arena-ink">
           {error}
         </div>
       )}
 
-      <div className="grid gap-4 sm:grid-cols-2">
-        <label className="text-xs font-medium text-slate-300">
-          Tournament Name
+      <div className="grid gap-3.5 sm:grid-cols-2">
+        <label className="text-xs font-medium text-arena-ink-2">
+          Tournament name
           <input
             required
             value={title}
             onChange={(e) => setTitle(e.target.value)}
-            placeholder="e.g. Winter Community 5v5 Open"
-            className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white placeholder:text-slate-500"
+            placeholder="Winter 5v5 Invitational"
+            className="mt-1.5 w-full rounded border border-arena-rule bg-arena-card px-3 py-2 text-sm text-arena-ink placeholder:text-arena-muted"
           />
         </label>
 
-        <label className="text-xs font-medium text-slate-300">
-          Game Title
+        <label className="text-xs font-medium text-arena-ink-2">
+          Game title
           <input
             required
             value={gameTitle}
             onChange={(e) => setGameTitle(e.target.value)}
-            placeholder="e.g. Valorant, CS2, League of Legends, SF6"
-            className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white placeholder:text-slate-500"
+            placeholder="Valorant, CS2, SF6"
+            className="mt-1.5 w-full rounded border border-arena-rule bg-arena-card px-3 py-2 text-sm text-arena-ink placeholder:text-arena-muted"
           />
         </label>
 
-        <label className="text-xs font-medium text-slate-300">
-          Bracket Format (Premade or Custom)
+        <label className="text-xs font-medium text-arena-ink-2">
+          Bracket format
           <select
             value={formatType}
             onChange={(e) => setFormatType(e.target.value as FormatType)}
-            className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+            className="mt-1.5 w-full rounded border border-arena-rule bg-arena-card px-3 py-2 text-sm text-arena-ink"
           >
             <option value="single_elimination">Single Elimination</option>
             <option value="double_elimination">Double Elimination</option>
@@ -126,12 +122,12 @@ export function CreateTournamentForm() {
           </select>
         </label>
 
-        <label className="text-xs font-medium text-slate-300">
-          Default Series Length
+        <label className="text-xs font-medium text-arena-ink-2">
+          Default series
           <select
             value={defaultBestOf}
             onChange={(e) => setDefaultBestOf(Number(e.target.value))}
-            className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+            className="mt-1.5 w-full rounded border border-arena-rule bg-arena-card px-3 py-2 text-sm text-arena-ink"
           >
             <option value={1}>Best of 1</option>
             <option value={3}>Best of 3</option>
@@ -140,8 +136,8 @@ export function CreateTournamentForm() {
           </select>
         </label>
 
-        <label className="text-xs font-medium text-slate-300">
-          Number of Teams
+        <label className="text-xs font-medium text-arena-ink-2">
+          Number of teams
           <input
             type="number"
             min={2}
@@ -149,13 +145,13 @@ export function CreateTournamentForm() {
             required
             value={teamCount}
             onChange={(e) => setTeamCount(Number(e.target.value))}
-            className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+            className="mt-1.5 w-full rounded border border-arena-rule bg-arena-card px-3 py-2 text-sm text-arena-ink"
           />
         </label>
 
         <div className="grid grid-cols-2 gap-3">
-          <label className="text-xs font-medium text-slate-300">
-            Players / Team
+          <label className="text-xs font-medium text-arena-ink-2">
+            Players per team
             <input
               type="number"
               min={1}
@@ -163,40 +159,39 @@ export function CreateTournamentForm() {
               required
               value={playersPerTeam}
               onChange={(e) => setPlayersPerTeam(Number(e.target.value))}
-              className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+              className="mt-1.5 w-full rounded border border-arena-rule bg-arena-card px-3 py-2 text-sm text-arena-ink"
             />
           </label>
-          <label className="text-xs font-medium text-slate-300">
-            Subs / Team
+          <label className="text-xs font-medium text-arena-ink-2">
+            Subs per team
             <input
               type="number"
               min={0}
               max={6}
               value={subsPerTeam}
               onChange={(e) => setSubsPerTeam(Number(e.target.value))}
-              className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+              className="mt-1.5 w-full rounded border border-arena-rule bg-arena-card px-3 py-2 text-sm text-arena-ink"
             />
           </label>
         </div>
       </div>
 
-      <label className="block text-xs font-medium text-slate-300">
-        Initial Ruleset
+      <label className="block text-xs font-medium text-arena-ink-2">
+        Ruleset
         <textarea
           rows={3}
           value={rulesText}
           onChange={(e) => setRulesText(e.target.value)}
-          className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-200"
+          className="mt-1.5 w-full rounded border border-arena-rule bg-arena-card px-3 py-2 text-xs text-arena-ink"
         />
       </label>
 
       <button
         type="submit"
         disabled={busy}
-        className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-cyan-500 px-5 py-3 text-sm font-bold text-slate-950 transition hover:bg-cyan-400 disabled:opacity-50"
+        className="w-full whitespace-nowrap rounded bg-signal px-5 py-2.5 text-sm font-bold text-signal-ink hover:bg-signal-hover disabled:opacity-50"
       >
-        {busy ? "Creating Tournament..." : "Create Tournament & Unlock Roster Import"}
-        <ArrowRight className="h-4 w-4" />
+        {busy ? "Creating tournament..." : "Launch tournament console"}
       </button>
     </form>
   );

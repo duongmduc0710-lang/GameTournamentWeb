@@ -1,18 +1,166 @@
+/* Hallmark · shape: app screen · genre: atmospheric · theme: custom arena-broadcast · v2.0.0 */
+/* Hallmark · pre-emit critique: P5 H5 E5 S5 R4 V5 · weakest: R, SVG connectors and live score badges must stay crisp without glow clutter */
+
 @import "tailwindcss";
 
+:root {
+  --color-arena-ground: oklch(11.5% 0.015 255);
+  --color-arena-panel: oklch(15.5% 0.016 255);
+  --color-arena-card: oklch(19% 0.018 255);
+  --color-arena-elevated: oklch(23.5% 0.02 255);
+  --color-arena-rule: oklch(29% 0.022 255);
+  --color-arena-rule-strong: oklch(40% 0.025 255);
+
+  --color-arena-ink: oklch(96% 0.008 90);
+  --color-arena-ink-2: oklch(84% 0.012 250);
+  --color-arena-muted: oklch(67% 0.016 250);
+
+  --color-signal: oklch(68% 0.21 36);
+  --color-signal-hover: oklch(73% 0.21 38);
+  --color-signal-ink: oklch(13% 0.02 36);
+  --color-signal-soft: oklch(26% 0.075 36);
+
+  --color-live: oklch(76% 0.19 145);
+  --color-live-soft: oklch(23% 0.065 145);
+  --color-live-ink: oklch(14% 0.03 145);
+
+  --color-warn: oklch(79% 0.16 78);
+  --color-warn-soft: oklch(25% 0.06 78);
+
+  --color-danger: oklch(68% 0.2 22);
+  --color-danger-soft: oklch(24% 0.07 22);
+
+  --color-edge-win: oklch(68% 0.14 215);
+  --color-edge-lose: oklch(76% 0.16 78);
+
+  --color-focus: oklch(78% 0.19 38);
+
+  --space-xs: 0.25rem;
+  --space-sm: 0.5rem;
+  --space-md: 1rem;
+  --space-lg: 1.5rem;
+  --space-xl: 2.5rem;
+
+  --dur-micro: 120ms;
+  --dur-short: 180ms;
+}
+
 @theme inline {
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --color-arena-ground: var(--color-arena-ground);
+  --color-arena-panel: var(--color-arena-panel);
+  --color-arena-card: var(--color-arena-card);
+  --color-arena-elevated: var(--color-arena-elevated);
+  --color-arena-rule: var(--color-arena-rule);
+  --color-arena-rule-strong: var(--color-arena-rule-strong);
+  --color-arena-ink: var(--color-arena-ink);
+  --color-arena-ink-2: var(--color-arena-ink-2);
+  --color-arena-muted: var(--color-arena-muted);
+
+  --color-signal: var(--color-signal);
+  --color-signal-hover: var(--color-signal-hover);
+  --color-signal-ink: var(--color-signal-ink);
+  --color-signal-soft: var(--color-signal-soft);
+
+  --color-live: var(--color-live);
+  --color-live-soft: var(--color-live-soft);
+  --color-live-ink: var(--color-live-ink);
+
+  --color-warn: var(--color-warn);
+  --color-warn-soft: var(--color-warn-soft);
+
+  --color-danger: var(--color-danger);
+  --color-danger-soft: var(--color-danger-soft);
+
+  --color-edge-win: var(--color-edge-win);
+  --color-edge-lose: var(--color-edge-lose);
+
+  --font-display: var(--font-barlow-condensed), sans-serif;
+  --font-sans: var(--font-albert-sans), ui-sans-serif, sans-serif;
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, monospace;
 }
 
 html,
 body {
-  background-color: #070b14;
-  color: #f1f5f9;
+  overflow-x: clip;
+  background-color: var(--color-arena-ground);
+  color: var(--color-arena-ink);
+  font-family: var(--font-sans);
+}
+
+.font-display-arena {
+  font-family: var(--font-display);
+  font-weight: 800;
+  line-height: 1.02;
+  letter-spacing: -0.01em;
 }
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+button,
+a,
+input,
+select,
+textarea,
+[tabindex] {
+  transition-property: background-color, border-color, color, opacity;
+  transition-duration: var(--dur-micro);
+  transition-timing-function: ease-out;
+}
+
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+  transition: none;
+}
+
+button:active:not(:disabled),
+a:active {
+  transform: translateY(1px);
+}
+
+button:disabled {
+  cursor: not-allowed;
+}
+
+@keyframes live-beacon {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.arena-live-pulse {
+  animation: live-beacon 1.6s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  button,
+  a,
+  input,
+  select,
+  textarea,
+  [tabindex] {
+    transition: none;
+  }
+
+  button:active:not(:disabled),
+  a:active {
+    transform: none;
+  }
+
+  .arena-live-pulse {
+    animation: none;
+  }
 }
 
 ::-webkit-scrollbar {
@@ -21,14 +169,14 @@ body {
 }
 
 ::-webkit-scrollbar-track {
-  background: #0b1120;
+  background: var(--color-arena-ground);
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #334155;
-  border-radius: 4px;
+  background: var(--color-arena-rule);
+  border-radius: 3px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #475569;
+  background: var(--color-arena-rule-strong);
 }

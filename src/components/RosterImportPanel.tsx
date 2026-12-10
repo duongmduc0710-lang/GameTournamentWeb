@@ -1,9 +1,24 @@
 "use client";
 
 import { useState } from "react";
-import { Download, FileSpreadsheet, Link2, Plus, Trash2, Upload, CheckCircle2, AlertCircle } from "lucide-react";
+import {
+  AlertCircle,
+  CheckCircle2,
+  Download,
+  FileSpreadsheet,
+  Link2,
+  Pencil,
+  Plus,
+  SlidersHorizontal,
+  Trash2,
+  Upload,
+  X,
+} from "lucide-react";
 import type { RosterImportPreview } from "@/lib/roster-io";
-import type { TeamWithMembers, TournamentSnapshot } from "@/lib/tournament-service";
+import type {
+  TeamWithMembers,
+  TournamentSnapshot,
+} from "@/lib/tournament-service";
 
 interface RosterImportPanelProps {
   snapshot: TournamentSnapshot;
@@ -18,16 +33,37 @@ export function RosterImportPanel({
 }: RosterImportPanelProps) {
   const { tournament, teams, isAdmin } = snapshot;
 
+  // Add teams dialog state (Manual vs Import)
+  const [addOpen, setAddOpen] = useState(false);
+  const [addTab, setAddTab] = useState<"manual" | "import">("manual");
+  const [importBehavior, setImportBehavior] = useState<"replace" | "append">(
+    teams.length > 0 ? "append" : "replace",
+  );
+
+  // Edit team config inline panel state (available anytime, even after import)
+  const [configOpen, setConfigOpen] = useState(false);
+  const [cfgTeamCount, setCfgTeamCount] = useState(tournament.teamCount);
+  const [cfgPlayersPerTeam, setCfgPlayersPerTeam] = useState(
+    tournament.playersPerTeam,
+  );
+  const [cfgSubsPerTeam, setCfgSubsPerTeam] = useState(tournament.subsPerTeam);
+
+  // Edit existing team modal state
+  const [editingTeam, setEditingTeam] = useState<TeamWithMembers | null>(null);
+  const [editSeed, setEditSeed] = useState(1);
+  const [editName, setEditName] = useState("");
+  const [editTag, setEditTag] = useState("");
+  const [editMembers, setEditMembers] = useState<string[]>([]);
+
+  // Import state
   const [googleUrl, setGoogleUrl] = useState("");
   const [preview, setPreview] = useState<RosterImportPreview | null>(null);
   const [sourceLabel, setSourceLabel] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [message, setMessage] = useState<string | null>(null);
 
-  // Quick manual team creation state
+  // Manual team entry state
   const [newTeamName, setNewTeamName] = useState("");
   const [newTeamTag, setNewTeamTag] = useState("");
+  const [newTeamSeed, setNewTeamSeed] = useState(teams.length + 1);
   const [newMembers, setNewMembers] = useState<string[]>(() =>
     Array.from(
       { length: tournament.playersPerTeam + tournament.subsPerTeam },
@@ -35,9 +71,74 @@ export function RosterImportPanel({
     ),
   );
 
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+
   const hasMatches = snapshot.matches.length > 0;
-  const configReady =
-    tournament.teamCount >= 2 && tournament.playersPerTeam >= 1;
+  const totalSlots = tournament.playersPerTeam + tournament.subsPerTeam;
+
+  function openAddModal(tab: "manual" | "import" = "manual") {
+    setError(null);
+    setNewTeamSeed(teams.length + 1);
+    setNewMembers(Array.from({ length: totalSlots }, () => ""));
+    setImportBehavior(teams.length > 0 ? "append" : "replace");
+    setAddTab(tab);
+    setAddOpen(true);
+  }
+
+  function openEditTeam(tm: TeamWithMembers) {
+    setError(null);
+    setEditingTeam(tm);
+    setEditSeed(tm.seed);
+    setEditName(tm.name);
+    setEditTag(tm.tag);
+
+    const slots = Array.from({ length: totalSlots }, () => "");
+    for (const m of tm.members) {
+      const idx =
+        m.role === "sub"
+          ? tournament.playersPerTeam + (m.slotIndex - 1)
+          : m.slotIndex - 1;
+      if (idx >= 0 && idx < slots.length) {
+        slots[idx] = m.gamerTag;
+      }
+    }
+    setEditMembers(slots);
+  }
+
+  async function handleSaveTeamConfig(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    setMessage(null);
+    try {
+      const res = await fetch(`/api/tournaments/${tournament.slug}`, {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          ...(adminToken ? { "x-admin-token": adminToken } : {}),
+        },
+        body: JSON.stringify({
+          teamCount: cfgTeamCount,
+          playersPerTeam: cfgPlayersPerTeam,
+          subsPerTeam: cfgSubsPerTeam,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error ?? "Failed to update team settings.");
+        return;
+      }
+      setConfigOpen(false);
+      setMessage("Updated team capacity and roster configuration.");
+      onUpdated(data as TournamentSnapshot);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Network error.");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function handleFilePreview(file: File) {
     setBusy(true);
@@ -112,6 +213,7 @@ export function RosterImportPanel({
         },
         body: JSON.stringify({
           mode: "commit",
+          importBehavior,
           teams: validTeams.map((t) => ({
             seed: t.seed,
             name: t.name,
@@ -126,16 +228,17 @@ export function RosterImportPanel({
         return;
       }
       setPreview(null);
+      setAddOpen(false);
       setMessage(`Imported ${validTeams.length} teams from ${sourceLabel}.`);
       onUpdated(data.snapshot as TournamentSnapshot);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Import commit failed.");
+      setError(err instanceof Error ? err.message : "Import failed.");
     } finally {
       setBusy(false);
     }
   }
 
-  async function handleAddTeam(e: React.FormEvent) {
+  async function handleSaveManualTeam(e: React.FormEvent) {
     e.preventDefault();
     if (!newTeamName.trim()) return;
     setBusy(true);
@@ -161,7 +264,7 @@ export function RosterImportPanel({
           ...(adminToken ? { "x-admin-token": adminToken } : {}),
         },
         body: JSON.stringify({
-          seed: teams.length + 1,
+          seed: newTeamSeed,
           name: newTeamName.trim(),
           tag: newTeamTag.trim(),
           members,
@@ -174,12 +277,58 @@ export function RosterImportPanel({
       }
       setNewTeamName("");
       setNewTeamTag("");
-      setNewMembers(
-        Array.from(
-          { length: tournament.playersPerTeam + tournament.subsPerTeam },
-          () => "",
-        ),
-      );
+      setNewTeamSeed((s) => s + 1);
+      setNewMembers(Array.from({ length: totalSlots }, () => ""));
+      setMessage(`Added team "${newTeamName.trim()}".`);
+      setAddOpen(false);
+      onUpdated(data as TournamentSnapshot);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Network error.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleUpdateTeam(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingTeam || !editName.trim()) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const members = editMembers
+        .map((gamerTag, idx) => {
+          const isSub = idx >= tournament.playersPerTeam;
+          return {
+            slotIndex: isSub
+              ? idx - tournament.playersPerTeam + 1
+              : idx + 1,
+            role: (isSub ? "sub" : "starter") as "starter" | "sub",
+            gamerTag: gamerTag.trim(),
+          };
+        })
+        .filter((m) => m.gamerTag !== "");
+
+      const res = await fetch(`/api/tournaments/${tournament.slug}/teams`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(adminToken ? { "x-admin-token": adminToken } : {}),
+        },
+        body: JSON.stringify({
+          teamId: editingTeam.id,
+          seed: editSeed,
+          name: editName.trim(),
+          tag: editTag.trim(),
+          members,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error ?? "Failed to update team.");
+        return;
+      }
+      setEditingTeam(null);
+      setMessage(`Updated team "${editName.trim()}".`);
       onUpdated(data as TournamentSnapshot);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Network error.");
@@ -213,336 +362,618 @@ export function RosterImportPanel({
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       {error && (
-        <div className="flex items-center gap-2 rounded-lg border border-rose-500/40 bg-rose-500/10 p-3 text-xs text-rose-200">
-          <AlertCircle className="h-4 w-4 shrink-0" />
+        <div className="flex items-center gap-2 rounded border border-danger/50 bg-danger-soft p-3 text-xs text-arena-ink">
+          <AlertCircle className="h-4 w-4 shrink-0 text-danger" />
           <span>{error}</span>
         </div>
       )}
       {message && (
-        <div className="flex items-center gap-2 rounded-lg border border-emerald-500/40 bg-emerald-500/10 p-3 text-xs text-emerald-200">
-          <CheckCircle2 className="h-4 w-4 shrink-0" />
+        <div className="flex items-center gap-2 rounded border border-live/50 bg-live-soft p-3 text-xs text-arena-ink">
+          <CheckCircle2 className="h-4 w-4 shrink-0 text-live" />
           <span>{message}</span>
         </div>
       )}
 
-      {isAdmin && (
-        <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-5 space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h3 className="text-sm font-semibold text-slate-100">
-                Config-Matched Template &amp; Roster Import
-              </h3>
-              <p className="mt-0.5 text-xs text-slate-400">
-                Unlocked for your configured format:{" "}
-                <strong className="text-cyan-300">
-                  {tournament.teamCount} teams
-                </strong>{" "}
-                &times;{" "}
-                <strong className="text-cyan-300">
-                  {tournament.playersPerTeam} starter(s)
-                </strong>
-                {tournament.subsPerTeam > 0
-                  ? ` + ${tournament.subsPerTeam} sub(s)`
-                  : ""}
-                . Download the exact template, edit offline, and upload back.
-              </p>
-            </div>
-
-            {configReady && adminToken && (
-              <div className="flex flex-wrap gap-2">
-                <a
-                  href={`/api/tournaments/${tournament.slug}/template?format=xlsx&token=${encodeURIComponent(adminToken)}`}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-3 py-2 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/25"
-                >
-                  <FileSpreadsheet className="h-4 w-4" />
-                  Download .xlsx Template
-                </a>
-                <a
-                  href={`/api/tournaments/${tournament.slug}/template?format=csv&token=${encodeURIComponent(adminToken)}`}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-700"
-                >
-                  <Download className="h-4 w-4" />
-                  Download .csv Template
-                </a>
-              </div>
-            )}
-          </div>
-
-          {hasMatches && (
-            <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-200">
-              A bracket is already active. Bulk roster replacement is locked while matches exist; you can still add or edit teams below and regenerate the bracket when ready.
-            </div>
-          )}
-
-          {!hasMatches && (
-            <div className="grid gap-4 md:grid-cols-2">
-              <label className="flex cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-slate-700 bg-slate-950/60 p-5 text-center transition hover:border-cyan-500/60 hover:bg-slate-900">
-                <Upload className="mb-2 h-5 w-5 text-cyan-400" />
-                <span className="text-xs font-medium text-slate-200">
-                  Upload edited .xlsx or .csv file
-                </span>
-                <span className="mt-1 text-[11px] text-slate-500">
-                  Preview and validate before saving
-                </span>
-                <input
-                  type="file"
-                  accept=".csv,.xlsx"
-                  disabled={busy}
-                  className="hidden"
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    if (file) handleFilePreview(file);
-                    e.currentTarget.value = "";
-                  }}
-                />
-              </label>
-
-              <div className="flex flex-col justify-between rounded-xl border border-slate-800 bg-slate-950/60 p-4">
-                <div className="flex items-center gap-1.5 text-xs font-medium text-slate-200">
-                  <Link2 className="h-4 w-4 text-cyan-400" />
-                  Import from Public Google Sheets
-                </div>
-                <p className="mt-1 text-[11px] text-slate-500">
-                  Share the sheet with &ldquo;Anyone with the link can view&rdquo;
-                  using the downloaded template columns.
-                </p>
-                <div className="mt-3 flex gap-2">
-                  <input
-                    value={googleUrl}
-                    onChange={(e) => setGoogleUrl(e.target.value)}
-                    placeholder="https://docs.google.com/spreadsheets/d/..."
-                    className="flex-1 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-slate-100 placeholder:text-slate-500"
-                  />
-                  <button
-                    type="button"
-                    disabled={busy || !googleUrl.trim()}
-                    onClick={handleGoogleSheetPreview}
-                    className="rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-semibold text-cyan-300 hover:bg-slate-700 disabled:opacity-50"
-                  >
-                    Preview
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {preview && (
-            <div className="space-y-3 rounded-xl border border-cyan-500/30 bg-slate-950/80 p-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h4 className="text-xs font-semibold uppercase tracking-wider text-cyan-300">
-                    Import Validation Preview ({preview.validCount}/
-                    {preview.totalRows} valid)
-                  </h4>
-                  <p className="text-[11px] text-slate-400">
-                    Source: {sourceLabel}
-                  </p>
-                </div>
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setPreview(null)}
-                    className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-300 hover:bg-slate-800"
-                  >
-                    Discard
-                  </button>
-                  <button
-                    type="button"
-                    disabled={
-                      busy ||
-                      preview.globalErrors.length > 0 ||
-                      preview.validCount === 0
-                    }
-                    onClick={handleCommitPreview}
-                    className="rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
-                  >
-                    Confirm &amp; Import {preview.validCount} Teams
-                  </button>
-                </div>
-              </div>
-
-              {preview.globalErrors.map((err, i) => (
-                <p key={i} className="text-xs text-rose-300">
-                  &bull; {err}
-                </p>
-              ))}
-              {preview.globalWarnings.map((w, i) => (
-                <p key={i} className="text-xs text-amber-300">
-                  &bull; {w}
-                </p>
-              ))}
-
-              <div className="max-h-64 overflow-auto rounded-lg border border-slate-800">
-                <table className="w-full text-left text-xs">
-                  <thead className="bg-slate-900 text-[11px] uppercase text-slate-400">
-                    <tr>
-                      <th className="px-3 py-2">Seed</th>
-                      <th className="px-3 py-2">Team</th>
-                      <th className="px-3 py-2">Roster</th>
-                      <th className="px-3 py-2">Status</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-800">
-                    {preview.teams.map((tm) => (
-                      <tr key={tm.rowNumber}>
-                        <td className="px-3 py-2 font-mono text-slate-400">
-                          #{tm.seed}
-                        </td>
-                        <td className="px-3 py-2 font-medium text-slate-100">
-                          [{tm.tag}] {tm.name}
-                        </td>
-                        <td className="px-3 py-2 text-slate-300">
-                          {tm.members.map((m) => m.gamerTag).join(", ") || "—"}
-                        </td>
-                        <td className="px-3 py-2">
-                          {tm.errors.length > 0 ? (
-                            <span className="text-rose-300">
-                              {tm.errors.join(" ")}
-                            </span>
-                          ) : tm.warnings.length > 0 ? (
-                            <span className="text-amber-300">
-                              {tm.warnings.join(" ")}
-                            </span>
-                          ) : (
-                            <span className="text-emerald-300">Ready</span>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )}
+      {/* Teams Toolbar */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded border border-arena-rule bg-arena-panel px-4 py-3.5">
+        <div>
+          <h3 className="font-display-arena text-xl text-arena-ink">
+            Teams and rosters
+          </h3>
+          <p className="text-xs text-arena-muted">
+            {teams.length} of {tournament.teamCount} teams registered,{" "}
+            {tournament.playersPerTeam} starter(s)
+            {tournament.subsPerTeam > 0
+              ? ` and ${tournament.subsPerTeam} sub(s)`
+              : ""}{" "}
+            per team.
+          </p>
         </div>
+
+        {isAdmin && (
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setCfgTeamCount(tournament.teamCount);
+                setCfgPlayersPerTeam(tournament.playersPerTeam);
+                setCfgSubsPerTeam(tournament.subsPerTeam);
+                setConfigOpen((prev) => !prev);
+              }}
+              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded border border-arena-rule bg-arena-card px-3 py-2 text-xs font-medium text-arena-ink-2 hover:bg-arena-elevated"
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              Team config
+            </button>
+
+            <button
+              type="button"
+              onClick={() => openAddModal("manual")}
+              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded bg-signal px-3.5 py-2 text-xs font-bold text-signal-ink hover:bg-signal-hover"
+            >
+              <Plus className="h-4 w-4" />
+              Add teams
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Inline Post-Import Team Config Editor */}
+      {isAdmin && configOpen && (
+        <form
+          onSubmit={handleSaveTeamConfig}
+          className="rounded border border-signal/50 bg-arena-panel p-4 space-y-3"
+        >
+          <div className="flex items-center justify-between">
+            <h4 className="text-sm font-semibold text-arena-ink">
+              Adjust team capacity and roster size
+            </h4>
+            <button
+              type="button"
+              onClick={() => setConfigOpen(false)}
+              className="text-xs text-arena-muted hover:text-arena-ink"
+            >
+              Close
+            </button>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-4">
+            <label className="text-xs text-arena-muted">
+              Max teams
+              <input
+                type="number"
+                min={2}
+                max={128}
+                value={cfgTeamCount}
+                onChange={(e) => setCfgTeamCount(Number(e.target.value))}
+                className="mt-1 w-full rounded border border-arena-rule bg-arena-card px-3 py-1.5 text-sm text-arena-ink"
+              />
+            </label>
+            <label className="text-xs text-arena-muted">
+              Players per team
+              <input
+                type="number"
+                min={1}
+                max={12}
+                value={cfgPlayersPerTeam}
+                onChange={(e) => setCfgPlayersPerTeam(Number(e.target.value))}
+                className="mt-1 w-full rounded border border-arena-rule bg-arena-card px-3 py-1.5 text-sm text-arena-ink"
+              />
+            </label>
+            <label className="text-xs text-arena-muted">
+              Subs per team
+              <input
+                type="number"
+                min={0}
+                max={6}
+                value={cfgSubsPerTeam}
+                onChange={(e) => setCfgSubsPerTeam(Number(e.target.value))}
+                className="mt-1 w-full rounded border border-arena-rule bg-arena-card px-3 py-1.5 text-sm text-arena-ink"
+              />
+            </label>
+            <div className="flex items-end">
+              <button
+                type="submit"
+                disabled={busy}
+                className="w-full rounded bg-signal px-3 py-2 text-xs font-bold text-signal-ink hover:bg-signal-hover disabled:opacity-50"
+              >
+                Save team config
+              </button>
+            </div>
+          </div>
+        </form>
       )}
 
-      {/* Registered Teams List */}
-      <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-5">
-        <div className="mb-4 flex items-center justify-between">
-          <h3 className="text-sm font-semibold text-slate-100">
-            Registered Teams ({teams.length} / {tournament.teamCount})
-          </h3>
-        </div>
-
-        {teams.length === 0 ? (
-          <p className="text-xs text-slate-400">
-            No teams added yet. Use the template importer above or add teams manually below.
+      {/* Teams Grid (single containment layer — no nested cards) */}
+      {teams.length === 0 ? (
+        <div className="rounded border border-dashed border-arena-rule-strong bg-arena-panel p-10 text-center">
+          <p className="font-display-arena text-2xl text-arena-ink">
+            No teams registered
           </p>
-        ) : (
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {teams.map((tm) => (
-              <div
-                key={tm.id}
-                className="flex flex-col justify-between rounded-lg border border-slate-800 bg-slate-950/60 p-3"
-              >
-                <div>
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="truncate text-xs font-semibold text-slate-100">
-                      <span className="mr-1.5 font-mono text-slate-400">
-                        #{tm.seed}
+          <p className="mt-1 text-sm text-arena-muted">
+            {isAdmin
+              ? 'Click "Add teams" to enter teams manually or download your tailored Excel/CSV template.'
+              : "No teams have been published yet."}
+          </p>
+        </div>
+      ) : (
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {teams.map((tm) => (
+            <div
+              key={tm.id}
+              className="flex flex-col justify-between rounded border border-arena-rule bg-arena-panel p-3.5"
+            >
+              <div>
+                <div className="flex items-center justify-between gap-2 border-b border-arena-rule/70 pb-2">
+                  <div className="min-w-0 truncate text-sm font-semibold text-arena-ink">
+                    <span className="mr-1.5 font-mono text-xs text-arena-muted">
+                      #{tm.seed}
+                    </span>
+                    {tm.tag && (
+                      <span className="mr-1.5 font-display-arena text-base text-signal">
+                        {tm.tag}
                       </span>
-                      <span className="mr-1.5 font-mono text-cyan-400">
-                        [{tm.tag}]
-                      </span>
-                      {tm.name}
-                    </div>
-                    {isAdmin && !hasMatches && (
+                    )}
+                    <span>{tm.name}</span>
+                  </div>
+
+                  {isAdmin && (
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => openEditTeam(tm)}
+                        aria-label={`Edit ${tm.name}`}
+                        className="rounded border border-arena-rule bg-arena-card p-1.5 text-arena-ink-2 hover:bg-arena-elevated"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </button>
                       <button
                         type="button"
                         disabled={busy}
                         onClick={() => handleDeleteTeam(tm)}
-                        className="rounded p-1 text-slate-500 hover:bg-slate-800 hover:text-rose-300"
-                        title="Remove team"
+                        aria-label={`Remove ${tm.name}`}
+                        className="rounded border border-arena-rule bg-arena-card p-1.5 text-arena-muted hover:border-danger/60 hover:text-danger"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
-                    )}
-                  </div>
-                  <div className="mt-2 flex flex-wrap gap-1">
-                    {tm.members.length === 0 ? (
-                      <span className="text-[11px] text-slate-500">
-                        No roster members listed
+                    </div>
+                  )}
+                </div>
+
+                <div className="mt-2.5 flex flex-wrap gap-1.5">
+                  {tm.members.length === 0 ? (
+                    <span className="text-xs text-arena-muted">
+                      No players listed
+                    </span>
+                  ) : (
+                    tm.members.map((m) => (
+                      <span
+                        key={m.id}
+                        className={`rounded border px-2 py-0.5 text-xs ${
+                          m.role === "sub"
+                            ? "border-arena-rule bg-arena-ground text-arena-muted"
+                            : "border-arena-rule bg-arena-card text-arena-ink-2"
+                        }`}
+                      >
+                        {m.role === "sub" ? "Sub: " : ""}
+                        {m.gamerTag}
                       </span>
-                    ) : (
-                      tm.members.map((m) => (
-                        <span
-                          key={m.id}
-                          className={`rounded px-1.5 py-0.5 text-[11px] ${
-                            m.role === "sub"
-                              ? "bg-slate-800 text-slate-400"
-                              : "bg-slate-800/90 text-slate-200"
-                          }`}
-                        >
-                          {m.role === "sub" ? "SUB: " : ""}
-                          {m.gamerTag}
-                        </span>
-                      ))
-                    )}
-                  </div>
+                    ))
+                  )}
                 </div>
               </div>
-            ))}
-          </div>
-        )}
+            </div>
+          ))}
+        </div>
+      )}
 
-        {isAdmin && (
-          <form
-            onSubmit={handleAddTeam}
-            className="mt-5 space-y-3 border-t border-slate-800 pt-4"
-          >
-            <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-              Quick Add Team Manually
-            </h4>
-            <div className="grid gap-2 sm:grid-cols-3">
-              <input
-                required
-                value={newTeamName}
-                onChange={(e) => setNewTeamName(e.target.value)}
-                placeholder="Team Name"
-                className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-slate-100"
-              />
-              <input
-                value={newTeamTag}
-                onChange={(e) => setNewTeamTag(e.target.value)}
-                placeholder="Tag (e.g. ALP)"
-                className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-slate-100"
-              />
+      {/* Unified Add Teams Modal (Manual + Import) */}
+      {addOpen && isAdmin && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-arena-ground/80 p-4">
+          <div className="flex max-h-[90dvh] w-full max-w-2xl flex-col rounded border border-arena-rule-strong bg-arena-panel">
+            <div className="flex items-center justify-between border-b border-arena-rule px-5 py-4">
+              <div>
+                <h3 className="font-display-arena text-2xl text-arena-ink">
+                  Add teams
+                </h3>
+                <p className="text-xs text-arena-muted">
+                  Configured for {tournament.teamCount} max teams,{" "}
+                  {tournament.playersPerTeam} starters and{" "}
+                  {tournament.subsPerTeam} subs per team.
+                </p>
+              </div>
               <button
-                type="submit"
-                disabled={busy || teams.length >= tournament.teamCount}
-                className="inline-flex items-center justify-center gap-1 rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-semibold text-cyan-300 hover:bg-slate-700 disabled:opacity-50"
+                type="button"
+                onClick={() => setAddOpen(false)}
+                aria-label="Close add teams dialog"
+                className="rounded border border-arena-rule bg-arena-card p-1.5 text-arena-ink-2 hover:bg-arena-elevated"
               >
-                <Plus className="h-3.5 w-3.5" />
-                Add Team (#{teams.length + 1})
+                <X className="h-4 w-4" />
               </button>
             </div>
-            <div className="grid gap-2 sm:grid-cols-3 lg:grid-cols-5">
-              {newMembers.map((val, idx) => {
-                const isSub = idx >= tournament.playersPerTeam;
-                const label = isSub
-                  ? `Sub ${idx - tournament.playersPerTeam + 1}`
-                  : `Player ${idx + 1}`;
-                return (
+
+            <div className="flex gap-2 border-b border-arena-rule px-5 py-2.5">
+              <button
+                type="button"
+                onClick={() => setAddTab("manual")}
+                className={`rounded px-3 py-1.5 text-xs font-semibold ${
+                  addTab === "manual"
+                    ? "bg-signal text-signal-ink"
+                    : "border border-arena-rule bg-arena-card text-arena-ink-2 hover:bg-arena-elevated"
+                }`}
+              >
+                Manual entry
+              </button>
+              <button
+                type="button"
+                onClick={() => setAddTab("import")}
+                className={`whitespace-nowrap rounded px-3 py-1.5 text-xs font-semibold ${
+                  addTab === "import"
+                    ? "bg-signal text-signal-ink"
+                    : "border border-arena-rule bg-arena-card text-arena-ink-2 hover:bg-arena-elevated"
+                }`}
+              >
+                Import file or Google Sheets
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-5">
+              {addTab === "manual" ? (
+                <form onSubmit={handleSaveManualTeam} className="space-y-4">
+                  <div className="grid gap-3 sm:grid-cols-3">
+                    <label className="text-xs text-arena-muted sm:col-span-2">
+                      Team name
+                      <input
+                        required
+                        value={newTeamName}
+                        onChange={(e) => setNewTeamName(e.target.value)}
+                        placeholder="Team Alpha"
+                        className="mt-1 w-full rounded border border-arena-rule bg-arena-card px-3 py-2 text-sm text-arena-ink"
+                      />
+                    </label>
+                    <div className="grid grid-cols-2 gap-2">
+                      <label className="text-xs text-arena-muted">
+                        Tag
+                        <input
+                          value={newTeamTag}
+                          onChange={(e) => setNewTeamTag(e.target.value)}
+                          placeholder="ALP"
+                          className="mt-1 w-full rounded border border-arena-rule bg-arena-card px-2.5 py-2 text-sm text-arena-ink"
+                        />
+                      </label>
+                      <label className="text-xs text-arena-muted">
+                        Seed
+                        <input
+                          type="number"
+                          min={1}
+                          value={newTeamSeed}
+                          onChange={(e) =>
+                            setNewTeamSeed(Number(e.target.value))
+                          }
+                          className="mt-1 w-full rounded border border-arena-rule bg-arena-card px-2.5 py-2 text-sm text-arena-ink"
+                        />
+                      </label>
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="mb-2 text-xs font-medium text-arena-muted">
+                      Roster members
+                    </div>
+                    <div className="grid gap-2.5 sm:grid-cols-2">
+                      {newMembers.map((val, idx) => {
+                        const isSub = idx >= tournament.playersPerTeam;
+                        const label = isSub
+                          ? `Sub ${idx - tournament.playersPerTeam + 1}`
+                          : `Player ${idx + 1}`;
+                        return (
+                          <input
+                            key={idx}
+                            value={val}
+                            onChange={(e) => {
+                              const next = [...newMembers];
+                              next[idx] = e.target.value;
+                              setNewMembers(next);
+                            }}
+                            placeholder={label}
+                            className="rounded border border-arena-rule bg-arena-card px-3 py-2 text-xs text-arena-ink placeholder:text-arena-muted"
+                          />
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="flex justify-end gap-2 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => setAddOpen(false)}
+                      className="rounded border border-arena-rule bg-arena-card px-4 py-2 text-xs text-arena-ink-2 hover:bg-arena-elevated"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={busy || teams.length >= tournament.teamCount}
+                      className="rounded bg-signal px-4 py-2 text-xs font-bold text-signal-ink hover:bg-signal-hover disabled:opacity-50"
+                    >
+                      Save team
+                    </button>
+                  </div>
+                </form>
+              ) : (
+                <div className="space-y-4">
+                  {/* Download Template Bar */}
+                  {adminToken && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-arena-rule bg-arena-card p-3">
+                      <span className="text-xs text-arena-ink-2">
+                        Download template for {tournament.teamCount} teams and{" "}
+                        {tournament.playersPerTeam} players
+                      </span>
+                      <div className="flex gap-2">
+                        <a
+                          href={`/api/tournaments/${tournament.slug}/template?format=xlsx&token=${encodeURIComponent(adminToken)}`}
+                          className="inline-flex items-center gap-1.5 whitespace-nowrap rounded border border-signal/50 bg-signal-soft px-3 py-1.5 text-xs font-semibold text-signal hover:bg-signal hover:text-signal-ink"
+                        >
+                          <FileSpreadsheet className="h-3.5 w-3.5" />
+                          .xlsx template
+                        </a>
+                        <a
+                          href={`/api/tournaments/${tournament.slug}/template?format=csv&token=${encodeURIComponent(adminToken)}`}
+                          className="inline-flex items-center gap-1.5 whitespace-nowrap rounded border border-arena-rule bg-arena-panel px-3 py-1.5 text-xs font-medium text-arena-ink-2 hover:bg-arena-elevated"
+                        >
+                          <Download className="h-3.5 w-3.5" />
+                          .csv template
+                        </a>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Import Mode */}
+                  <div className="flex flex-wrap items-center gap-4 text-xs text-arena-ink-2">
+                    <label className="inline-flex items-center gap-1.5">
+                      <input
+                        type="radio"
+                        name="importBehavior"
+                        checked={importBehavior === "append"}
+                        onChange={() => setImportBehavior("append")}
+                      />
+                      Add to existing teams
+                    </label>
+                    <label className="inline-flex items-center gap-1.5">
+                      <input
+                        type="radio"
+                        name="importBehavior"
+                        checked={importBehavior === "replace"}
+                        onChange={() => setImportBehavior("replace")}
+                      />
+                      Replace all teams{" "}
+                      {hasMatches ? "(clears active bracket)" : ""}
+                    </label>
+                  </div>
+
+                  {/* Upload & Google Sheets */}
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <label className="flex cursor-pointer flex-col items-center justify-center rounded border border-dashed border-arena-rule-strong bg-arena-card p-4 text-center hover:border-signal">
+                      <Upload className="mb-1.5 h-4 w-4 text-signal" />
+                      <span className="text-xs font-medium text-arena-ink">
+                        Upload .xlsx or .csv file
+                      </span>
+                      <input
+                        type="file"
+                        accept=".csv,.xlsx"
+                        disabled={busy}
+                        className="hidden"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          if (file) handleFilePreview(file);
+                          e.currentTarget.value = "";
+                        }}
+                      />
+                    </label>
+
+                    <div className="flex flex-col justify-between rounded border border-arena-rule bg-arena-card p-3.5">
+                      <div className="flex items-center gap-1.5 text-xs font-medium text-arena-ink">
+                        <Link2 className="h-3.5 w-3.5 text-signal" />
+                        Public Google Sheets link
+                      </div>
+                      <div className="mt-2 flex gap-2">
+                        <input
+                          value={googleUrl}
+                          onChange={(e) => setGoogleUrl(e.target.value)}
+                          placeholder="https://docs.google.com/spreadsheets/d/..."
+                          className="flex-1 rounded border border-arena-rule bg-arena-panel px-2.5 py-1.5 text-xs text-arena-ink"
+                        />
+                        <button
+                          type="button"
+                          disabled={busy || !googleUrl.trim()}
+                          onClick={handleGoogleSheetPreview}
+                          className="rounded border border-arena-rule bg-arena-elevated px-3 py-1.5 text-xs font-semibold text-arena-ink hover:border-arena-rule-strong disabled:opacity-50"
+                        >
+                          Preview
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  {preview && (
+                    <div className="space-y-3 rounded border border-signal/40 bg-arena-card p-3.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="text-xs font-semibold text-arena-ink">
+                          Preview ({preview.validCount}/{preview.totalRows} valid
+                          from {sourceLabel})
+                        </div>
+                        <button
+                          type="button"
+                          disabled={
+                            busy ||
+                            preview.globalErrors.length > 0 ||
+                            preview.validCount === 0
+                          }
+                          onClick={handleCommitPreview}
+                          className="whitespace-nowrap rounded bg-live px-3 py-1.5 text-xs font-bold text-live-ink hover:opacity-90 disabled:opacity-50"
+                        >
+                          Import {preview.validCount} teams
+                        </button>
+                      </div>
+
+                      {preview.globalErrors.map((err, i) => (
+                        <p key={i} className="text-xs text-danger">
+                          {err}
+                        </p>
+                      ))}
+
+                      <div className="max-h-48 overflow-auto rounded border border-arena-rule">
+                        <table className="w-full text-left text-xs">
+                          <thead className="bg-arena-panel text-arena-muted">
+                            <tr>
+                              <th className="px-2.5 py-1.5 font-medium">Seed</th>
+                              <th className="px-2.5 py-1.5 font-medium">Team</th>
+                              <th className="px-2.5 py-1.5 font-medium">Roster</th>
+                              <th className="px-2.5 py-1.5 font-medium">Status</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-arena-rule">
+                            {preview.teams.map((tm) => (
+                              <tr key={tm.rowNumber}>
+                                <td className="px-2.5 py-1.5 font-mono text-arena-muted">
+                                  #{tm.seed}
+                                </td>
+                                <td className="px-2.5 py-1.5 font-medium text-arena-ink">
+                                  {tm.tag ? `[${tm.tag}] ` : ""}
+                                  {tm.name}
+                                </td>
+                                <td className="px-2.5 py-1.5 text-arena-muted">
+                                  {tm.members.map((m) => m.gamerTag).join(", ") ||
+                                    "None"}
+                                </td>
+                                <td className="px-2.5 py-1.5">
+                                  {tm.errors.length > 0 ? (
+                                    <span className="text-danger">
+                                      {tm.errors.join(" ")}
+                                    </span>
+                                  ) : tm.warnings.length > 0 ? (
+                                    <span className="text-warn">
+                                      {tm.warnings.join(" ")}
+                                    </span>
+                                  ) : (
+                                    <span className="text-live">Ready</span>
+                                  )}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Existing Team Modal (works anytime after import or bracket generation) */}
+      {editingTeam && isAdmin && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-arena-ground/80 p-4">
+          <form
+            onSubmit={handleUpdateTeam}
+            className="w-full max-w-lg space-y-4 rounded border border-arena-rule-strong bg-arena-panel p-5"
+          >
+            <div className="flex items-center justify-between border-b border-arena-rule pb-3">
+              <h3 className="font-display-arena text-2xl text-arena-ink">
+                Edit team
+              </h3>
+              <button
+                type="button"
+                onClick={() => setEditingTeam(null)}
+                aria-label="Close edit team dialog"
+                className="rounded border border-arena-rule bg-arena-card p-1.5 text-arena-ink-2 hover:bg-arena-elevated"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-3">
+              <label className="text-xs text-arena-muted sm:col-span-2">
+                Team name
+                <input
+                  required
+                  value={editName}
+                  onChange={(e) => setEditName(e.target.value)}
+                  className="mt-1 w-full rounded border border-arena-rule bg-arena-card px-3 py-2 text-sm text-arena-ink"
+                />
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                <label className="text-xs text-arena-muted">
+                  Tag
                   <input
-                    key={idx}
-                    value={val}
-                    onChange={(e) => {
-                      const next = [...newMembers];
-                      next[idx] = e.target.value;
-                      setNewMembers(next);
-                    }}
-                    placeholder={label}
-                    className="rounded-lg border border-slate-800 bg-slate-950/70 px-2.5 py-1.5 text-xs text-slate-200 placeholder:text-slate-500"
+                    value={editTag}
+                    onChange={(e) => setEditTag(e.target.value)}
+                    className="mt-1 w-full rounded border border-arena-rule bg-arena-card px-2.5 py-2 text-sm text-arena-ink"
                   />
-                );
-              })}
+                </label>
+                <label className="text-xs text-arena-muted">
+                  Seed
+                  <input
+                    type="number"
+                    min={1}
+                    value={editSeed}
+                    onChange={(e) => setEditSeed(Number(e.target.value))}
+                    className="mt-1 w-full rounded border border-arena-rule bg-arena-card px-2.5 py-2 text-sm text-arena-ink"
+                  />
+                </label>
+              </div>
+            </div>
+
+            <div>
+              <div className="mb-2 text-xs font-medium text-arena-muted">
+                Roster slots
+              </div>
+              <div className="grid gap-2 sm:grid-cols-2">
+                {editMembers.map((val, idx) => {
+                  const isSub = idx >= tournament.playersPerTeam;
+                  const label = isSub
+                    ? `Sub ${idx - tournament.playersPerTeam + 1}`
+                    : `Player ${idx + 1}`;
+                  return (
+                    <input
+                      key={idx}
+                      value={val}
+                      onChange={(e) => {
+                        const next = [...editMembers];
+                        next[idx] = e.target.value;
+                        setEditMembers(next);
+                      }}
+                      placeholder={label}
+                      className="rounded border border-arena-rule bg-arena-card px-3 py-1.5 text-xs text-arena-ink placeholder:text-arena-muted"
+                    />
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditingTeam(null)}
+                className="rounded border border-arena-rule bg-arena-card px-4 py-2 text-xs text-arena-ink-2 hover:bg-arena-elevated"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={busy}
+                className="rounded bg-signal px-4 py-2 text-xs font-bold text-signal-ink hover:bg-signal-hover disabled:opacity-50"
+              >
+                Save changes
+              </button>
             </div>
           </form>
-        )}
-      </div>
+        </div>
+      )}
     </div>
   );
 }

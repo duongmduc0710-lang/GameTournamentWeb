@@ -44,8 +44,8 @@ export default function AdminTournamentPage({
   return (
     <Suspense
       fallback={
-        <div className="mx-auto max-w-7xl px-6 py-12 text-sm text-slate-400">
-          Loading Admin Bracket Console...
+        <div className="mx-auto max-w-[1440px] px-6 py-12 text-sm text-arena-muted">
+          Loading tournament admin console...
         </div>
       }
     >
