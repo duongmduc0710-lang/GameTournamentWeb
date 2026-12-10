@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { BRACKET_SECTIONS, FORMAT_TYPES } from "@/db/schema";
+import { getCurrentUser } from "@/lib/auth";
 import { handleApiError } from "@/lib/api-response";
 import {
   addCustomMatchAction,
@@ -34,6 +35,7 @@ export async function POST(
   try {
     const { slug } = await context.params;
     const token = extractAdminToken(request);
+    const user = await getCurrentUser();
     const body = await request.json();
     const parsed = bracketActionSchema.parse(body);
 
@@ -41,6 +43,8 @@ export async function POST(
       const snapshot = await generateBracketAction({
         slug,
         token,
+        userId: user?.id,
+        currentUser: user,
         formatType: parsed.formatType,
         bestOf: parsed.bestOf,
       });
@@ -48,13 +52,20 @@ export async function POST(
     }
 
     if (parsed.action === "next_swiss_round") {
-      const snapshot = await generateNextSwissRoundAction(slug, token);
+      const snapshot = await generateNextSwissRoundAction(
+        slug,
+        token,
+        user?.id,
+        user,
+      );
       return NextResponse.json(snapshot);
     }
 
     const snapshot = await addCustomMatchAction({
       slug,
       token,
+      userId: user?.id,
+      currentUser: user,
       code: parsed.code,
       round: parsed.round,
       bracketSection: parsed.bracketSection,

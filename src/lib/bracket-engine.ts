@@ -764,6 +764,10 @@ export function generateBracketForFormat(params: {
       return generateSwissRound1(params);
     case "custom":
       return generateCustomSkeleton(params);
+    case "ffa_lobbies":
+      throw new Error(
+        "FFA Lobbies use the FFA Lobby engine rather than head-to-head match generation.",
+      );
   }
 }
 

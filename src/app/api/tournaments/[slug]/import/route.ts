@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { getCurrentUser } from "@/lib/auth";
 import { handleApiError } from "@/lib/api-response";
 import {
   normalizeGoogleSheetsCsvUrl,
@@ -43,7 +44,8 @@ export async function POST(
   try {
     const { slug } = await context.params;
     const token = extractAdminToken(request);
-    const t = await requireAdminTournament(slug, token);
+    const user = await getCurrentUser();
+    const t = await requireAdminTournament(slug, token, user?.id);
 
     const config = {
       title: t.title,
@@ -92,6 +94,8 @@ export async function POST(
       const snapshot = await replaceImportedTeams({
         slug,
         token,
+        userId: user?.id,
+        currentUser: user,
         importedTeams: preview.teams,
         sourceLabel: file.name,
         importBehavior,
@@ -106,6 +110,8 @@ export async function POST(
       const snapshot = await replaceImportedTeams({
         slug,
         token,
+        userId: user?.id,
+        currentUser: user,
         importedTeams: parsed.teams,
         sourceLabel: "Verified Import Preview",
         importBehavior: parsed.importBehavior,
@@ -146,6 +152,8 @@ export async function POST(
       const snapshot = await replaceImportedTeams({
         slug,
         token,
+        userId: user?.id,
+        currentUser: user,
         importedTeams: preview.teams,
         sourceLabel: "Google Sheets",
         importBehavior: parsed.importBehavior,

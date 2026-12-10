@@ -6,6 +6,7 @@ export const FORMAT_TYPES = [
   "round_robin",
   "swiss",
   "custom",
+  "ffa_lobbies",
 ] as const;
 export type FormatType = (typeof FORMAT_TYPES)[number];
 
@@ -39,10 +40,33 @@ export type BracketSection = (typeof BRACKET_SECTIONS)[number];
 
 export type SlotSide = "A" | "B";
 
+export const users = sqliteTable("users", {
+  id: text("id").primaryKey(),
+  email: text("email").notNull().unique(),
+  username: text("username").notNull(),
+  passwordHash: text("password_hash"),
+  discordId: text("discord_id").unique(),
+  avatarUrl: text("avatar_url").notNull().default(""),
+  createdAt: text("created_at").notNull(),
+});
+
+export const sessions = sqliteTable("sessions", {
+  id: text("id").primaryKey(),
+  userId: text("user_id")
+    .notNull()
+    .references(() => users.id, { onDelete: "cascade" }),
+  tokenHash: text("token_hash").notNull().unique(),
+  expiresAt: text("expires_at").notNull(),
+  createdAt: text("created_at").notNull(),
+});
+
 export const tournaments = sqliteTable("tournaments", {
   id: text("id").primaryKey(),
   slug: text("slug").notNull().unique(),
   adminTokenHash: text("admin_token_hash").notNull(),
+  ownerUserId: text("owner_user_id").references(() => users.id, {
+    onDelete: "set null",
+  }),
   title: text("title").notNull(),
   gameTitle: text("game_title").notNull(),
   description: text("description").notNull().default(""),
@@ -57,6 +81,15 @@ export const tournaments = sqliteTable("tournaments", {
   configLocked: integer("config_locked", { mode: "boolean" })
     .notNull()
     .default(false),
+  registrationOpen: integer("registration_open", { mode: "boolean" })
+    .notNull()
+    .default(true),
+  checkInOpen: integer("check_in_open", { mode: "boolean" })
+    .notNull()
+    .default(false),
+  allowSelfReport: integer("allow_self_report", { mode: "boolean" })
+    .notNull()
+    .default(true),
   status: text("status").$type<TournamentStatus>().notNull().default("setup"),
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),
@@ -67,6 +100,10 @@ export const teams = sqliteTable("teams", {
   tournamentId: text("tournament_id")
     .notNull()
     .references(() => tournaments.id, { onDelete: "cascade" }),
+  captainUserId: text("captain_user_id").references(() => users.id, {
+    onDelete: "set null",
+  }),
+  inviteCode: text("invite_code"),
   seed: integer("seed").notNull(),
   name: text("name").notNull(),
   tag: text("tag").notNull().default(""),
@@ -81,6 +118,9 @@ export const teamMembers = sqliteTable("team_members", {
   teamId: text("team_id")
     .notNull()
     .references(() => teams.id, { onDelete: "cascade" }),
+  userId: text("user_id").references(() => users.id, {
+    onDelete: "set null",
+  }),
   slotIndex: integer("slot_index").notNull(),
   role: text("role").$type<"starter" | "sub">().notNull().default("starter"),
   gamerTag: text("gamer_tag").notNull(),
@@ -152,6 +192,68 @@ export const matchGames = sqliteTable("match_games", {
   notes: text("notes").notNull().default(""),
 });
 
+export const matchReports = sqliteTable("match_reports", {
+  id: text("id").primaryKey(),
+  matchId: text("match_id")
+    .notNull()
+    .references(() => matches.id, { onDelete: "cascade" }),
+  side: text("side").$type<SlotSide>().notNull(),
+  reportedByUserId: text("reported_by_user_id")
+    .notNull()
+    .references(() => users.id, { onDelete: "cascade" }),
+  sideAScore: integer("side_a_score").notNull(),
+  sideBScore: integer("side_b_score").notNull(),
+  proofNote: text("proof_note").notNull().default(""),
+  disputed: integer("disputed", { mode: "boolean" }).notNull().default(false),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
+export const ffaLobbies = sqliteTable("ffa_lobbies", {
+  id: text("id").primaryKey(),
+  tournamentId: text("tournament_id")
+    .notNull()
+    .references(() => tournaments.id, { onDelete: "cascade" }),
+  stageId: text("stage_id")
+    .notNull()
+    .references(() => stages.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  lobbyOrder: integer("lobby_order").notNull().default(1),
+  gamesCount: integer("games_count").notNull().default(4),
+  pointsPerKill: integer("points_per_kill").notNull().default(1),
+  placementPointsJson: text("placement_points_json").notNull().default("{}"),
+  status: text("status")
+    .$type<"pending" | "live" | "completed">()
+    .notNull()
+    .default("live"),
+  createdAt: text("created_at").notNull(),
+});
+
+export const ffaLobbyTeams = sqliteTable("ffa_lobby_teams", {
+  id: text("id").primaryKey(),
+  lobbyId: text("lobby_id")
+    .notNull()
+    .references(() => ffaLobbies.id, { onDelete: "cascade" }),
+  teamId: text("team_id")
+    .notNull()
+    .references(() => teams.id, { onDelete: "cascade" }),
+  slotNumber: integer("slot_number").notNull(),
+});
+
+export const ffaGameScores = sqliteTable("ffa_game_scores", {
+  id: text("id").primaryKey(),
+  lobbyId: text("lobby_id")
+    .notNull()
+    .references(() => ffaLobbies.id, { onDelete: "cascade" }),
+  teamId: text("team_id")
+    .notNull()
+    .references(() => teams.id, { onDelete: "cascade" }),
+  gameNumber: integer("game_number").notNull(),
+  placement: integer("placement").notNull().default(0),
+  kills: integer("kills").notNull().default(0),
+  updatedAt: text("updated_at").notNull(),
+});
+
 export const auditLogs = sqliteTable("audit_logs", {
   id: text("id").primaryKey(),
   tournamentId: text("tournament_id")
@@ -164,10 +266,16 @@ export const auditLogs = sqliteTable("audit_logs", {
   createdAt: text("created_at").notNull(),
 });
 
+export type UserRow = typeof users.$inferSelect;
+export type SessionRow = typeof sessions.$inferSelect;
 export type TournamentRow = typeof tournaments.$inferSelect;
 export type TeamRow = typeof teams.$inferSelect;
 export type TeamMemberRow = typeof teamMembers.$inferSelect;
 export type StageRow = typeof stages.$inferSelect;
 export type MatchRow = typeof matches.$inferSelect;
 export type MatchGameRow = typeof matchGames.$inferSelect;
+export type MatchReportRow = typeof matchReports.$inferSelect;
+export type FfaLobbyRow = typeof ffaLobbies.$inferSelect;
+export type FfaLobbyTeamRow = typeof ffaLobbyTeams.$inferSelect;
+export type FfaGameScoreRow = typeof ffaGameScores.$inferSelect;
 export type AuditLogRow = typeof auditLogs.$inferSelect;

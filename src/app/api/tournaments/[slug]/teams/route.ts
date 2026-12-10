@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { getCurrentUser } from "@/lib/auth";
 import { handleApiError } from "@/lib/api-response";
 import {
   addOrUpdateSingleTeam,
@@ -30,11 +31,14 @@ export async function POST(
   try {
     const { slug } = await context.params;
     const token = extractAdminToken(request);
+    const user = await getCurrentUser();
     const body = await request.json();
     const parsed = upsertTeamSchema.parse(body);
     const snapshot = await addOrUpdateSingleTeam({
       slug,
       token,
+      userId: user?.id,
+      currentUser: user,
       ...parsed,
     });
     return NextResponse.json(snapshot);
@@ -50,9 +54,10 @@ export async function DELETE(
   try {
     const { slug } = await context.params;
     const token = extractAdminToken(request);
+    const user = await getCurrentUser();
     const url = new URL(request.url);
     const teamId = url.searchParams.get("teamId") ?? "";
-    const snapshot = await deleteTeam(slug, token, teamId);
+    const snapshot = await deleteTeam(slug, token, teamId, user?.id, user);
     return NextResponse.json(snapshot);
   } catch (err) {
     return handleApiError(err);

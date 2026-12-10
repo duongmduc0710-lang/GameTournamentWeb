@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { FORMAT_TYPES } from "@/db/schema";
+import { getCurrentUser } from "@/lib/auth";
 import { handleApiError } from "@/lib/api-response";
 import {
   createTournament,
@@ -19,6 +20,8 @@ const createSchema = z.object({
   timezone: z.string().min(1).max(64).default("UTC"),
   startsAt: z.string().nullable().optional(),
   rulesText: z.string().max(8000).optional(),
+  registrationOpen: z.boolean().optional(),
+  allowSelfReport: z.boolean().optional(),
 });
 
 export async function GET() {
@@ -34,14 +37,20 @@ export async function POST(request: Request) {
   try {
     const body = await request.json();
     const parsed = createSchema.parse(body);
-    const { snapshot, adminToken } = await createTournament(parsed);
+    const user = await getCurrentUser();
+    const { snapshot, adminToken } = await createTournament({
+      ...parsed,
+      ownerUserId: user?.id ?? null,
+    });
     const slug = snapshot.tournament.slug;
     return NextResponse.json(
       {
         snapshot,
         adminToken,
         spectatorPath: `/t/${slug}`,
-        adminPath: `/admin/${slug}?token=${encodeURIComponent(adminToken)}`,
+        adminPath: user
+          ? `/admin/${slug}`
+          : `/admin/${slug}?token=${encodeURIComponent(adminToken)}`,
       },
       { status: 201 },
     );

@@ -19,13 +19,16 @@ import {
 import type { BracketSection, FormatType } from "@/db/schema";
 import type { TournamentSnapshot } from "@/lib/tournament-service";
 import { BracketBoard } from "./BracketBoard";
+import { FfaLobbyBoard } from "./FfaLobbyBoard";
 import { MatchInspectorDrawer } from "./MatchInspectorDrawer";
+import { PlayerJoinBar } from "./PlayerJoinBar";
 import { RosterImportPanel } from "./RosterImportPanel";
 
 interface TournamentConsoleProps {
   initialSnapshot: TournamentSnapshot;
   mode: "admin" | "spectator";
   initialToken?: string | null;
+  initialInviteCode?: string | null;
 }
 
 type TabKey = "bracket" | "teams" | "rules" | "standings" | "audit";
@@ -36,22 +39,27 @@ const FORMAT_LABELS: Record<FormatType, string> = {
   round_robin: "Round Robin",
   swiss: "Swiss System",
   custom: "Custom DAG",
+  ffa_lobbies: "Battle Royale / FFA Lobbies",
 };
 
 export function TournamentConsole({
   initialSnapshot,
   mode,
   initialToken,
+  initialInviteCode,
 }: TournamentConsoleProps) {
   const [snapshot, setSnapshot] = useState<TournamentSnapshot>(initialSnapshot);
   const [adminToken, setAdminToken] = useState<string | null>(
     initialToken ?? null,
   );
   const [activeTab, setActiveTab] = useState<TabKey>(
-    initialSnapshot.matches.length > 0 || mode === "spectator"
+    initialSnapshot.matches.length > 0 ||
+      initialSnapshot.ffaLobbies.length > 0 ||
+      mode === "spectator"
       ? "bracket"
       : "teams",
   );
+  const [selectedStageId, setSelectedStageId] = useState<string | null>(null);
   const [selectedMatchId, setSelectedMatchId] = useState<string | null>(null);
   const [sseConnected, setSseConnected] = useState(false);
   const [copiedKey, setCopiedKey] = useState<"spec" | "admin" | null>(null);
@@ -73,6 +81,15 @@ export function TournamentConsole({
   );
   const [formatType, setFormatType] = useState<FormatType>(
     snapshot.tournament.formatType,
+  );
+  const [registrationOpen, setRegistrationOpen] = useState(
+    snapshot.tournament.registrationOpen,
+  );
+  const [checkInOpen, setCheckInOpen] = useState(
+    snapshot.tournament.checkInOpen,
+  );
+  const [allowSelfReport, setAllowSelfReport] = useState(
+    snapshot.tournament.allowSelfReport,
   );
   const [rulesText, setRulesText] = useState(snapshot.tournament.rulesText);
 
@@ -138,7 +155,6 @@ export function TournamentConsole({
     [adminToken, slug],
   );
 
-  // Real-time SSE live subscription
   useEffect(() => {
     const es = new EventSource(`/api/tournaments/${slug}/events`);
     es.onopen = () => setSseConnected(true);
@@ -162,6 +178,23 @@ export function TournamentConsole({
   const selectedMatch =
     snapshot.matches.find((m) => m.id === selectedMatchId) ?? null;
 
+  const activeStage =
+    snapshot.stages.find((s) => s.id === selectedStageId) ??
+    snapshot.stages[snapshot.stages.length - 1] ??
+    null;
+
+  const isActiveStageFfa =
+    activeStage?.formatType === "ffa_lobbies" ||
+    (!activeStage && snapshot.tournament.formatType === "ffa_lobbies");
+
+  const visibleMatches = activeStage
+    ? snapshot.matches.filter((m) => m.stageId === activeStage.id)
+    : snapshot.matches;
+
+  const visibleLobbies = activeStage
+    ? snapshot.ffaLobbies.filter((l) => l.stageId === activeStage.id)
+    : snapshot.ffaLobbies;
+
   async function handleGenerateBracket() {
     setBusy(true);
     setError(null);
@@ -183,6 +216,7 @@ export function TournamentConsole({
         setError(data.error ?? "Failed to generate bracket.");
         return;
       }
+      setSelectedStageId(null);
       setSnapshot(data as TournamentSnapshot);
       setActiveTab("bracket");
     } catch (err) {
@@ -268,6 +302,9 @@ export function TournamentConsole({
           subsPerTeam,
           defaultBestOf,
           formatType,
+          registrationOpen,
+          checkInOpen,
+          allowSelfReport,
           rulesText,
         }),
       });
@@ -298,17 +335,17 @@ export function TournamentConsole({
   const liveMatchCount = snapshot.matches.filter(
     (m) => m.status === "live",
   ).length;
+  const disputedCount = snapshot.matches.filter(
+    (m) => m.status === "disputed",
+  ).length;
 
   return (
     <div className="mx-auto w-full max-w-[1440px] px-4 py-6 sm:px-6">
       {/* Arena Header Banner */}
-      <header className="mb-6 rounded border border-arena-rule bg-arena-panel">
+      <header className="mb-5 rounded border border-arena-rule bg-arena-panel">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-arena-rule px-5 py-3">
           <div className="flex flex-wrap items-center gap-3 text-xs">
-            <Link
-              href="/"
-              className="font-semibold text-signal hover:underline"
-            >
+            <Link href="/" className="font-semibold text-signal hover:underline">
               OpenBracket Arena
             </Link>
             <span className="text-arena-rule-strong">/</span>
@@ -329,6 +366,11 @@ export function TournamentConsole({
             {liveMatchCount > 0 && (
               <span className="rounded bg-signal px-2 py-0.5 text-[11px] font-bold text-signal-ink">
                 {liveMatchCount} live now
+              </span>
+            )}
+            {disputedCount > 0 && (
+              <span className="rounded border border-warn/60 bg-warn-soft px-2 py-0.5 text-[11px] font-semibold text-warn">
+                {disputedCount} disputed
               </span>
             )}
           </div>
@@ -404,11 +446,19 @@ export function TournamentConsole({
         </div>
       </header>
 
+      {!isAdmin && (
+        <PlayerJoinBar
+          snapshot={snapshot}
+          initialInviteCode={initialInviteCode}
+          onUpdated={setSnapshot}
+        />
+      )}
+
       {mode === "admin" && !snapshot.isAdmin && (
         <div className="mb-6 rounded border border-danger/50 bg-danger-soft p-4 text-xs text-arena-ink">
-          Admin token missing or invalid. Open this page with the secret{" "}
-          <code className="font-mono">?token=...</code> link provided when the
-          tournament was created to edit brackets and scores.
+          Admin authorization missing. Sign in as the tournament creator or open
+          this page with your secret <code className="font-mono">?token=...</code>{" "}
+          link.
         </div>
       )}
 
@@ -422,7 +472,11 @@ export function TournamentConsole({
       <div className="mb-6 flex flex-wrap items-center justify-between gap-3 border-b border-arena-rule pb-3">
         <nav aria-label="Tournament views" className="flex flex-wrap gap-2">
           {[
-            { key: "bracket", label: "Live bracket", icon: GitBranch },
+            {
+              key: "bracket",
+              label: isActiveStageFfa ? "Lobbies and stage" : "Live bracket",
+              icon: GitBranch,
+            },
             {
               key: "teams",
               label: `Teams (${snapshot.teams.length}/${snapshot.tournament.teamCount})`,
@@ -456,7 +510,7 @@ export function TournamentConsole({
           })}
         </nav>
 
-        {isAdmin && activeTab === "bracket" && (
+        {isAdmin && activeTab === "bracket" && !isActiveStageFfa && (
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
@@ -486,11 +540,43 @@ export function TournamentConsole({
         )}
       </div>
 
+      {/* Stage Switcher when multi-stage */}
+      {activeTab === "bracket" && snapshot.stages.length > 1 && (
+        <div className="mb-4 flex flex-wrap gap-2">
+          {snapshot.stages.map((st) => {
+            const active = activeStage?.id === st.id;
+            return (
+              <button
+                key={st.id}
+                type="button"
+                onClick={() => setSelectedStageId(st.id)}
+                className={`rounded px-3 py-1.5 text-xs font-semibold ${
+                  active
+                    ? "border border-edge-win bg-arena-card text-edge-win"
+                    : "border border-arena-rule bg-arena-panel text-arena-muted hover:text-arena-ink"
+                }`}
+              >
+                Stage {st.stageOrder}: {st.name}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       {/* Tab Content */}
-      {activeTab === "bracket" && (
+      {activeTab === "bracket" && isActiveStageFfa && (
+        <FfaLobbyBoard
+          snapshot={{ ...snapshot, ffaLobbies: visibleLobbies }}
+          adminToken={adminToken}
+          isAdmin={isAdmin}
+          onUpdated={setSnapshot}
+        />
+      )}
+
+      {activeTab === "bracket" && !isActiveStageFfa && (
         <div className="space-y-6">
           <BracketBoard
-            matches={snapshot.matches}
+            matches={visibleMatches}
             teams={snapshot.teams}
             selectedMatchId={selectedMatchId}
             onSelectMatch={(id) => setSelectedMatchId(id)}
@@ -683,6 +769,9 @@ export function TournamentConsole({
                     </option>
                     <option value="round_robin">Round Robin</option>
                     <option value="swiss">Swiss System</option>
+                    <option value="ffa_lobbies">
+                      Battle Royale / FFA Lobbies
+                    </option>
                     <option value="custom">Custom DAG</option>
                   </select>
                 </label>
@@ -698,6 +787,33 @@ export function TournamentConsole({
                     <option value={5}>Best of 5</option>
                     <option value={7}>Best of 7</option>
                   </select>
+                </label>
+              </div>
+
+              <div className="flex flex-wrap gap-6 border-y border-arena-rule py-3 text-xs text-arena-ink-2">
+                <label className="inline-flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={registrationOpen}
+                    onChange={(e) => setRegistrationOpen(e.target.checked)}
+                  />
+                  Public registration open
+                </label>
+                <label className="inline-flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={checkInOpen}
+                    onChange={(e) => setCheckInOpen(e.target.checked)}
+                  />
+                  Check-in window open
+                </label>
+                <label className="inline-flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={allowSelfReport}
+                    onChange={(e) => setAllowSelfReport(e.target.checked)}
+                  />
+                  Allow captain score confirmation
                 </label>
               </div>
 
@@ -762,6 +878,8 @@ export function TournamentConsole({
           slug={slug}
           adminToken={adminToken}
           isAdmin={isAdmin}
+          allowSelfReport={snapshot.tournament.allowSelfReport}
+          myTeamId={snapshot.myTeamId}
           match={selectedMatch}
           allMatches={snapshot.matches}
           teams={snapshot.teams}

@@ -22,6 +22,8 @@ interface MatchInspectorDrawerProps {
   slug: string;
   adminToken: string | null;
   isAdmin: boolean;
+  allowSelfReport: boolean;
+  myTeamId: string | null;
   match: MatchWithGames;
   allMatches: MatchWithGames[];
   teams: TeamWithMembers[];
@@ -33,6 +35,8 @@ export function MatchInspectorDrawer({
   slug,
   adminToken,
   isAdmin,
+  allowSelfReport,
+  myTeamId,
   match,
   allMatches,
   teams,
@@ -64,6 +68,8 @@ export function MatchInspectorDrawer({
 
   const [slotAId, setSlotAId] = useState(match.sideATeamId ?? "");
   const [slotBId, setSlotBId] = useState(match.sideBTeamId ?? "");
+  const [proofNote, setProofNote] = useState("");
+  const [reportNotice, setReportNotice] = useState<string | null>(null);
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -109,6 +115,50 @@ export function MatchInspectorDrawer({
   }
 
   const otherMatches = allMatches.filter((m) => m.id !== match.id);
+  const canParticipantReport =
+    !isAdmin &&
+    allowSelfReport &&
+    myTeamId !== null &&
+    (myTeamId === match.sideATeamId || myTeamId === match.sideBTeamId) &&
+    (match.status === "ready" ||
+      match.status === "live" ||
+      match.status === "disputed");
+
+  async function submitPlayerReport(dispute: boolean) {
+    setBusy(true);
+    setError(null);
+    setReportNotice(null);
+    try {
+      const res = await fetch(
+        `/api/tournaments/${slug}/matches/${match.id}/report`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            sideAScore,
+            sideBScore,
+            proofNote: proofNote.trim(),
+            dispute,
+          }),
+        },
+      );
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error ?? "Failed to submit report.");
+        return;
+      }
+      setReportNotice(
+        dispute
+          ? "Dispute flagged for tournament admin."
+          : "Score report submitted. Waiting for opponent or admin.",
+      );
+      onUpdated(data as TournamentSnapshot);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Network error.");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   return (
     <div className="fixed inset-y-0 right-0 z-50 flex w-full max-w-lg flex-col border-l border-arena-rule-strong bg-arena-panel">
@@ -209,22 +259,110 @@ export function MatchInspectorDrawer({
         </div>
 
         {!isAdmin && (
-          <div className="rounded border border-arena-rule bg-arena-card p-4 text-xs text-arena-ink-2">
-            <p className="font-semibold text-arena-ink">Match summary</p>
-            <p className="mt-1 text-arena-muted">
-              Score: {sideAScore} to {sideBScore} ({match.status}).
-              {match.ruleOverride && (
-                <>
-                  <br />
-                  Rule note: {match.ruleOverride}
-                </>
+          <div className="space-y-4">
+            <div className="rounded border border-arena-rule bg-arena-card p-4 text-xs text-arena-ink-2">
+              <p className="font-semibold text-arena-ink">Match summary</p>
+              <p className="mt-1 text-arena-muted">
+                Score: {sideAScore} to {sideBScore} ({match.status}).
+                {match.ruleOverride && (
+                  <>
+                    <br />
+                    Rule note: {match.ruleOverride}
+                  </>
+                )}
+              </p>
+              {match.reports.length > 0 && (
+                <div className="mt-2 space-y-1 border-t border-arena-rule pt-2 text-xs text-arena-ink-2">
+                  {match.reports.map((rep) => (
+                    <div key={rep.id}>
+                      Side {rep.side} reported {rep.sideAScore}-{rep.sideBScore}
+                      {rep.disputed ? " (Disputed)" : ""}
+                    </div>
+                  ))}
+                </div>
               )}
-            </p>
+            </div>
+
+            {canParticipantReport && (
+              <section className="space-y-3 rounded border border-signal/50 bg-arena-card p-4">
+                <h4 className="text-sm font-semibold text-arena-ink">
+                  Submit match score
+                </h4>
+                {reportNotice && (
+                  <p className="text-xs text-live">{reportNotice}</p>
+                )}
+                <div className="grid grid-cols-2 gap-3">
+                  <label className="text-xs text-arena-muted">
+                    {teamA?.name ?? "Side A"} score
+                    <input
+                      type="number"
+                      min={0}
+                      max={99}
+                      value={sideAScore}
+                      onChange={(e) => setSideAScore(Number(e.target.value))}
+                      className="mt-1 w-full rounded border border-arena-rule bg-arena-panel px-2.5 py-1.5 font-mono text-sm text-arena-ink"
+                    />
+                  </label>
+                  <label className="text-xs text-arena-muted">
+                    {teamB?.name ?? "Side B"} score
+                    <input
+                      type="number"
+                      min={0}
+                      max={99}
+                      value={sideBScore}
+                      onChange={(e) => setSideBScore(Number(e.target.value))}
+                      className="mt-1 w-full rounded border border-arena-rule bg-arena-panel px-2.5 py-1.5 font-mono text-sm text-arena-ink"
+                    />
+                  </label>
+                </div>
+                <label className="block text-xs text-arena-muted">
+                  Screenshot link or match note (optional)
+                  <input
+                    value={proofNote}
+                    onChange={(e) => setProofNote(e.target.value)}
+                    placeholder="Match ID or screenshot URL"
+                    className="mt-1 w-full rounded border border-arena-rule bg-arena-panel px-2.5 py-1.5 text-xs text-arena-ink"
+                  />
+                </label>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => submitPlayerReport(false)}
+                    className="rounded bg-signal px-3.5 py-2 text-xs font-bold text-signal-ink hover:bg-signal-hover disabled:opacity-50"
+                  >
+                    Submit score
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => submitPlayerReport(true)}
+                    className="rounded border border-warn/60 bg-warn-soft px-3 py-2 text-xs font-semibold text-warn hover:opacity-90 disabled:opacity-50"
+                  >
+                    Flag dispute
+                  </button>
+                </div>
+              </section>
+            )}
           </div>
         )}
 
         {isAdmin && (
           <>
+            {match.reports.length > 0 && (
+              <section className="space-y-2 rounded border border-warn/60 bg-warn-soft p-3.5 text-xs text-arena-ink">
+                <p className="font-semibold text-warn">
+                  Captain score submissions
+                </p>
+                {match.reports.map((rep) => (
+                  <div key={rep.id} className="text-arena-ink-2">
+                    Side {rep.side} reported {rep.sideAScore}-{rep.sideBScore}
+                    {rep.disputed ? " (Disputed)" : ""}
+                    {rep.proofNote ? ` — ${rep.proofNote}` : ""}
+                  </div>
+                ))}
+              </section>
+            )}
             {/* Live Score Section */}
             <section className="space-y-3 rounded border border-arena-rule bg-arena-card p-4">
               <div className="flex items-center justify-between">

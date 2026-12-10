@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { MATCH_STATUSES } from "@/db/schema";
+import { getCurrentUser } from "@/lib/auth";
 import { handleApiError } from "@/lib/api-response";
 import { extractAdminToken, mutateMatchAction } from "@/lib/tournament-service";
 
@@ -60,11 +61,14 @@ export async function PATCH(
   try {
     const { slug, matchId } = await context.params;
     const token = extractAdminToken(request);
+    const user = await getCurrentUser();
     const body = await request.json();
     const parsed = matchMutationSchema.parse(body);
     const snapshot = await mutateMatchAction({
       slug,
       token,
+      userId: user?.id,
+      currentUser: user,
       matchId,
       payload: parsed,
     });

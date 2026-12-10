@@ -1,7 +1,9 @@
 import { Suspense } from "react";
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
+import { TopNav } from "@/components/TopNav";
 import { TournamentConsole } from "@/components/TournamentConsole";
+import { getCurrentUser } from "@/lib/auth";
 import { getTournamentSnapshot, ServiceError } from "@/lib/tournament-service";
 
 async function AdminLoader({
@@ -14,10 +16,11 @@ async function AdminLoader({
   await connection();
   const { slug } = await params;
   const { token } = await searchParams;
+  const user = await getCurrentUser();
 
   let snapshot;
   try {
-    snapshot = await getTournamentSnapshot(slug, token ?? null);
+    snapshot = await getTournamentSnapshot(slug, token ?? null, user);
   } catch (err) {
     if (err instanceof ServiceError && err.status === 404) {
       notFound();
@@ -26,11 +29,14 @@ async function AdminLoader({
   }
 
   return (
-    <TournamentConsole
-      initialSnapshot={snapshot}
-      mode="admin"
-      initialToken={token ?? null}
-    />
+    <>
+      <TopNav user={user} />
+      <TournamentConsole
+        initialSnapshot={snapshot}
+        mode="admin"
+        initialToken={token ?? null}
+      />
+    </>
   );
 }
 

@@ -118,6 +118,7 @@ export function CreateTournamentForm() {
             <option value="double_elimination">Double Elimination</option>
             <option value="round_robin">Round Robin</option>
             <option value="swiss">Swiss System</option>
+            <option value="ffa_lobbies">Battle Royale / FFA Lobbies</option>
             <option value="custom">Custom DAG Routing</option>
           </select>
         </label>

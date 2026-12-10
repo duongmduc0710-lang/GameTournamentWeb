@@ -337,6 +337,34 @@ export function RosterImportPanel({
     }
   }
 
+  async function handleToggleCheckIn(team: TeamWithMembers) {
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await fetch(`/api/tournaments/${tournament.slug}/checkin`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(adminToken ? { "x-admin-token": adminToken } : {}),
+        },
+        body: JSON.stringify({
+          teamId: team.id,
+          checkedIn: !team.checkedIn,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error ?? "Failed to toggle check-in.");
+        return;
+      }
+      onUpdated(data as TournamentSnapshot);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Network error.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function handleDeleteTeam(team: TeamWithMembers) {
     setBusy(true);
     setError(null);
@@ -523,6 +551,19 @@ export function RosterImportPanel({
                       <button
                         type="button"
                         disabled={busy}
+                        onClick={() => handleToggleCheckIn(tm)}
+                        aria-label={`Toggle check-in for ${tm.name}`}
+                        className={`rounded border px-2 py-1 text-[11px] font-medium ${
+                          tm.checkedIn
+                            ? "border-live/50 bg-live-soft text-live"
+                            : "border-arena-rule bg-arena-card text-arena-muted"
+                        }`}
+                      >
+                        {tm.checkedIn ? "Checked in" : "Absent"}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
                         onClick={() => openEditTeam(tm)}
                         aria-label={`Edit ${tm.name}`}
                         className="rounded border border-arena-rule bg-arena-card p-1.5 text-arena-ink-2 hover:bg-arena-elevated"
@@ -541,6 +582,15 @@ export function RosterImportPanel({
                     </div>
                   )}
                 </div>
+
+                {isAdmin && tm.inviteCode && (
+                  <div className="mt-1.5 text-[11px] text-arena-muted">
+                    Invite code:{" "}
+                    <span className="font-mono text-arena-ink-2">
+                      {tm.inviteCode}
+                    </span>
+                  </div>
+                )}
 
                 <div className="mt-2.5 flex flex-wrap gap-1.5">
                   {tm.members.length === 0 ? (

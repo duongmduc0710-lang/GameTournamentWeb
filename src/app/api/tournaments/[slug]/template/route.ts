@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { getCurrentUser } from "@/lib/auth";
 import { handleApiError } from "@/lib/api-response";
 import {
   buildRosterCsvTemplate,
@@ -16,7 +17,8 @@ export async function GET(
   try {
     const { slug } = await context.params;
     const token = extractAdminToken(request);
-    const t = await requireAdminTournament(slug, token);
+    const user = await getCurrentUser();
+    const t = await requireAdminTournament(slug, token, user?.id);
 
     const url = new URL(request.url);
     const format = url.searchParams.get("format") === "csv" ? "csv" : "xlsx";

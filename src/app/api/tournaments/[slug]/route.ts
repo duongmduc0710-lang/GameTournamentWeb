@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { FORMAT_TYPES, TOURNAMENT_STATUSES } from "@/db/schema";
+import { getCurrentUser } from "@/lib/auth";
 import { handleApiError } from "@/lib/api-response";
 import {
   extractAdminToken,
@@ -20,6 +21,9 @@ const patchSchema = z.object({
   timezone: z.string().min(1).max(64).optional(),
   startsAt: z.string().nullable().optional(),
   rulesText: z.string().max(8000).optional(),
+  registrationOpen: z.boolean().optional(),
+  checkInOpen: z.boolean().optional(),
+  allowSelfReport: z.boolean().optional(),
   status: z.enum(TOURNAMENT_STATUSES).optional(),
 });
 
@@ -30,7 +34,8 @@ export async function GET(
   try {
     const { slug } = await context.params;
     const token = extractAdminToken(request);
-    const snapshot = await getTournamentSnapshot(slug, token);
+    const user = await getCurrentUser();
+    const snapshot = await getTournamentSnapshot(slug, token, user);
     return NextResponse.json(snapshot);
   } catch (err) {
     return handleApiError(err);
@@ -44,9 +49,16 @@ export async function PATCH(
   try {
     const { slug } = await context.params;
     const token = extractAdminToken(request);
+    const user = await getCurrentUser();
     const body = await request.json();
     const parsed = patchSchema.parse(body);
-    const snapshot = await updateTournamentConfig(slug, token, parsed);
+    const snapshot = await updateTournamentConfig(
+      slug,
+      token,
+      parsed,
+      user?.id,
+      user,
+    );
     return NextResponse.json(snapshot);
   } catch (err) {
     return handleApiError(err);

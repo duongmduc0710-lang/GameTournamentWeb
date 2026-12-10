@@ -1,22 +1,30 @@
-import { asc, desc, eq } from "drizzle-orm";
+import crypto from "node:crypto";
+import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import { ensureSchema, getDb } from "@/db";
 import {
   auditLogs,
+  ffaGameScores,
+  ffaLobbies,
+  ffaLobbyTeams,
   matchGames,
   matches,
+  matchReports,
   stages,
   teamMembers,
   teams,
   tournaments,
   type BracketSection,
+  type FfaLobbyRow,
   type FormatType,
   type MatchGameRow,
+  type MatchReportRow,
   type MatchRow,
   type MatchStatus,
   type SlotSide,
   type TournamentStatus,
 } from "@/db/schema";
 import { generateAdminToken, hashAdminToken, verifyAdminToken } from "./admin-auth";
+import type { PublicUser } from "./auth";
 import {
   applyMatchUpdate,
   assignOrSwapMatchSlot,
@@ -32,12 +40,22 @@ import {
   type TeamStanding,
 } from "./bracket-engine";
 import { publishTournamentEvent } from "./events";
+import {
+  computeFfaLobbyStandings,
+  DEFAULT_PLACEMENT_POINTS,
+  parsePlacementPoints,
+  snakeDistributeTeams,
+  type FfaStandingRow,
+} from "./ffa-engine";
 import type { ParsedRosterMember } from "./roster-io";
 import { createTournamentSlug } from "./slug";
 
 export interface TeamWithMembers extends EngineTeam {
+  captainUserId: string | null;
+  inviteCode: string | null;
   members: Array<{
     id: string;
+    userId: string | null;
     slotIndex: number;
     role: "starter" | "sub";
     gamerTag: string;
@@ -47,14 +65,23 @@ export interface TeamWithMembers extends EngineTeam {
 
 export interface MatchWithGames extends MatchRow {
   games: MatchGameRow[];
+  reports: MatchReportRow[];
+}
+
+export interface FfaLobbyView extends FfaLobbyRow {
+  placementPoints: Record<number, number>;
+  standings: FfaStandingRow[];
 }
 
 export interface TournamentSnapshot {
   tournament: Omit<typeof tournaments.$inferSelect, "adminTokenHash">;
   isAdmin: boolean;
+  currentUser: PublicUser | null;
+  myTeamId: string | null;
   teams: TeamWithMembers[];
   stages: (typeof stages.$inferSelect)[];
   matches: MatchWithGames[];
+  ffaLobbies: FfaLobbyView[];
   standings: TeamStanding[];
   auditLogs: (typeof auditLogs.$inferSelect)[];
 }
@@ -88,6 +115,10 @@ export function extractAdminToken(request: Request): string | null {
   }
 
   return null;
+}
+
+function generateInviteCode(): string {
+  return crypto.randomBytes(4).toString("hex").toUpperCase();
 }
 
 async function addAuditLog(params: {
@@ -125,10 +156,13 @@ async function getTournamentOrThrow(slug: string) {
 export async function requireAdminTournament(
   slug: string,
   token: string | null,
+  userId?: string | null,
 ) {
   const row = await getTournamentOrThrow(slug);
-  if (!verifyAdminToken(token, row.adminTokenHash)) {
-    throw new ServiceError("Invalid or missing admin token.", 401);
+  const validToken = verifyAdminToken(token, row.adminTokenHash);
+  const validOwner = Boolean(userId && row.ownerUserId === userId);
+  if (!validToken && !validOwner) {
+    throw new ServiceError("Invalid or missing admin authorization.", 401);
   }
   return row;
 }
@@ -136,7 +170,7 @@ export async function requireAdminTournament(
 export async function listPublicTournaments() {
   await ensureSchema();
   const db = getDb();
-  const rows = await db
+  return db
     .select({
       id: tournaments.id,
       slug: tournaments.slug,
@@ -150,14 +184,14 @@ export async function listPublicTournaments() {
       formatType: tournaments.formatType,
       timezone: tournaments.timezone,
       startsAt: tournaments.startsAt,
+      registrationOpen: tournaments.registrationOpen,
+      checkInOpen: tournaments.checkInOpen,
       status: tournaments.status,
       createdAt: tournaments.createdAt,
     })
     .from(tournaments)
     .orderBy(desc(tournaments.createdAt))
     .limit(50);
-
-  return rows;
 }
 
 export async function createTournament(input: {
@@ -172,6 +206,9 @@ export async function createTournament(input: {
   timezone?: string;
   startsAt?: string | null;
   rulesText?: string;
+  ownerUserId?: string | null;
+  registrationOpen?: boolean;
+  allowSelfReport?: boolean;
 }) {
   await ensureSchema();
   const db = getDb();
@@ -185,6 +222,7 @@ export async function createTournament(input: {
     id,
     slug,
     adminTokenHash,
+    ownerUserId: input.ownerUserId ?? null,
     title: input.title.trim(),
     gameTitle: input.gameTitle.trim(),
     description: (input.description ?? "").trim(),
@@ -197,6 +235,9 @@ export async function createTournament(input: {
     startsAt: input.startsAt ?? null,
     rulesText: (input.rulesText ?? "").trim(),
     configLocked: false,
+    registrationOpen: input.registrationOpen ?? true,
+    checkInOpen: false,
+    allowSelfReport: input.allowSelfReport ?? true,
     status: "setup",
     createdAt: now,
     updatedAt: now,
@@ -214,7 +255,7 @@ export async function createTournament(input: {
     },
   });
 
-  const snapshot = await getTournamentSnapshot(slug, adminToken);
+  const snapshot = await getTournamentSnapshot(slug, adminToken, null);
   return {
     snapshot,
     adminToken,
@@ -224,12 +265,15 @@ export async function createTournament(input: {
 export async function getTournamentSnapshot(
   slug: string,
   adminToken?: string | null,
+  currentUser?: PublicUser | null,
 ): Promise<TournamentSnapshot> {
   const t = await getTournamentOrThrow(slug);
   const db = getDb();
-  const isAdmin = verifyAdminToken(adminToken, t.adminTokenHash);
+  const isAdmin =
+    verifyAdminToken(adminToken, t.adminTokenHash) ||
+    Boolean(currentUser && t.ownerUserId === currentUser.id);
 
-  const [teamRows, stageRows, matchRows, logRows] = await Promise.all([
+  const [teamRows, stageRows, matchRows, lobbyRows, logRows] = await Promise.all([
     db
       .select()
       .from(teams)
@@ -247,27 +291,33 @@ export async function getTournamentSnapshot(
       .orderBy(asc(matches.round), asc(matches.position)),
     db
       .select()
+      .from(ffaLobbies)
+      .where(eq(ffaLobbies.tournamentId, t.id))
+      .orderBy(asc(ffaLobbies.lobbyOrder)),
+    db
+      .select()
       .from(auditLogs)
       .where(eq(auditLogs.tournamentId, t.id))
       .orderBy(desc(auditLogs.createdAt))
       .limit(100),
   ]);
 
+  const teamIdsList = teamRows.map((tm) => tm.id);
   const memberRows =
-    teamRows.length > 0
+    teamIdsList.length > 0
       ? await db
           .select()
           .from(teamMembers)
+          .where(inArray(teamMembers.teamId, teamIdsList))
           .orderBy(asc(teamMembers.slotIndex))
       : [];
 
   const membersByTeam = new Map<string, TeamWithMembers["members"]>();
-  const teamIds = new Set(teamRows.map((tm) => tm.id));
   for (const m of memberRows) {
-    if (!teamIds.has(m.teamId)) continue;
     const list = membersByTeam.get(m.teamId) ?? [];
     list.push({
       id: m.id,
+      userId: m.userId,
       slotIndex: m.slotIndex,
       role: m.role,
       gamerTag: m.gamerTag,
@@ -276,32 +326,113 @@ export async function getTournamentSnapshot(
     membersByTeam.set(m.teamId, list);
   }
 
-  const gameRows =
-    matchRows.length > 0
-      ? await db.select().from(matchGames).orderBy(asc(matchGames.gameNumber))
-      : [];
-  const matchIds = new Set(matchRows.map((m) => m.id));
+  const matchIdsList = matchRows.map((m) => m.id);
+  const [gameRows, reportRows] =
+    matchIdsList.length > 0
+      ? await Promise.all([
+          db
+            .select()
+            .from(matchGames)
+            .where(inArray(matchGames.matchId, matchIdsList))
+            .orderBy(asc(matchGames.gameNumber)),
+          db
+            .select()
+            .from(matchReports)
+            .where(inArray(matchReports.matchId, matchIdsList)),
+        ])
+      : [[], []];
+
   const gamesByMatch = new Map<string, MatchGameRow[]>();
   for (const g of gameRows) {
-    if (!matchIds.has(g.matchId)) continue;
     const list = gamesByMatch.get(g.matchId) ?? [];
     list.push(g);
     gamesByMatch.set(g.matchId, list);
   }
 
-  const teamsWithMembers: TeamWithMembers[] = teamRows.map((tm) => ({
-    id: tm.id,
-    seed: tm.seed,
-    name: tm.name,
-    tag: tm.tag,
-    checkedIn: tm.checkedIn,
-    members: membersByTeam.get(tm.id) ?? [],
-  }));
+  const reportsByMatch = new Map<string, MatchReportRow[]>();
+  for (const r of reportRows) {
+    const list = reportsByMatch.get(r.matchId) ?? [];
+    list.push(r);
+    reportsByMatch.set(r.matchId, list);
+  }
+
+  // Find current user's team if signed in
+  let myTeamId: string | null = null;
+  if (currentUser) {
+    const directCaptain = teamRows.find(
+      (tm) => tm.captainUserId === currentUser.id,
+    );
+    if (directCaptain) {
+      myTeamId = directCaptain.id;
+    } else {
+      const memberMatch = memberRows.find((m) => m.userId === currentUser.id);
+      if (memberMatch) myTeamId = memberMatch.teamId;
+    }
+  }
+
+  const teamsWithMembers: TeamWithMembers[] = teamRows.map((tm) => {
+    const canSeeInvite = isAdmin || (myTeamId !== null && myTeamId === tm.id);
+    return {
+      id: tm.id,
+      seed: tm.seed,
+      name: tm.name,
+      tag: tm.tag,
+      checkedIn: tm.checkedIn,
+      captainUserId: tm.captainUserId,
+      inviteCode: canSeeInvite ? tm.inviteCode : null,
+      members: membersByTeam.get(tm.id) ?? [],
+    };
+  });
 
   const matchesWithGames: MatchWithGames[] = matchRows.map((m) => ({
     ...m,
     games: gamesByMatch.get(m.id) ?? [],
+    reports: reportsByMatch.get(m.id) ?? [],
   }));
+
+  // Build FFA lobbies & standings
+  const lobbyIds = lobbyRows.map((l) => l.id);
+  const [lobbyEntryRows, lobbyScoreRows] =
+    lobbyIds.length > 0
+      ? await Promise.all([
+          db
+            .select()
+            .from(ffaLobbyTeams)
+            .where(inArray(ffaLobbyTeams.lobbyId, lobbyIds))
+            .orderBy(asc(ffaLobbyTeams.slotNumber)),
+          db
+            .select()
+            .from(ffaGameScores)
+            .where(inArray(ffaGameScores.lobbyId, lobbyIds)),
+        ])
+      : [[], []];
+
+  const teamById = new Map(teamsWithMembers.map((tm) => [tm.id, tm]));
+  const ffaLobbyViews: FfaLobbyView[] = lobbyRows.map((lobby) => {
+    const placementPoints = parsePlacementPoints(lobby.placementPointsJson);
+    const entries = lobbyEntryRows
+      .filter((e) => e.lobbyId === lobby.id)
+      .map((e) => {
+        const team = teamById.get(e.teamId);
+        return team ? { team, slotNumber: e.slotNumber } : null;
+      })
+      .filter((x): x is { team: TeamWithMembers; slotNumber: number } =>
+        Boolean(x),
+      );
+    const scores = lobbyScoreRows.filter((s) => s.lobbyId === lobby.id);
+    const lobbyStandings = computeFfaLobbyStandings({
+      teams: entries,
+      scores,
+      gamesCount: lobby.gamesCount,
+      pointsPerKill: lobby.pointsPerKill,
+      placementPoints,
+    });
+    return {
+      ...lobby,
+      placementPoints,
+      standings: lobbyStandings,
+    };
+  });
 
   const standings = computeStandings(teamsWithMembers, matchRows);
 
@@ -311,9 +442,12 @@ export async function getTournamentSnapshot(
   return {
     tournament: publicTournament,
     isAdmin,
+    currentUser: currentUser ?? null,
+    myTeamId,
     teams: teamsWithMembers,
     stages: stageRows,
     matches: matchesWithGames,
+    ffaLobbies: ffaLobbyViews,
     standings,
     auditLogs: logRows,
   };
@@ -334,10 +468,15 @@ export async function updateTournamentConfig(
     timezone: string;
     startsAt: string | null;
     rulesText: string;
+    registrationOpen: boolean;
+    checkInOpen: boolean;
+    allowSelfReport: boolean;
     status: TournamentStatus;
   }>,
+  userId?: string | null,
+  currentUser?: PublicUser | null,
 ) {
-  const t = await requireAdminTournament(slug, token);
+  const t = await requireAdminTournament(slug, token, userId);
   const db = getDb();
   const now = new Date().toISOString();
 
@@ -377,6 +516,15 @@ export async function updateTournamentConfig(
       ...(patch.timezone !== undefined ? { timezone: patch.timezone } : {}),
       ...(patch.startsAt !== undefined ? { startsAt: patch.startsAt } : {}),
       ...(patch.rulesText !== undefined ? { rulesText: patch.rulesText } : {}),
+      ...(patch.registrationOpen !== undefined
+        ? { registrationOpen: patch.registrationOpen }
+        : {}),
+      ...(patch.checkInOpen !== undefined
+        ? { checkInOpen: patch.checkInOpen }
+        : {}),
+      ...(patch.allowSelfReport !== undefined
+        ? { allowSelfReport: patch.allowSelfReport }
+        : {}),
       ...(patch.status !== undefined ? { status: patch.status } : {}),
       updatedAt: now,
     })
@@ -385,7 +533,7 @@ export async function updateTournamentConfig(
   await addAuditLog({
     tournamentId: t.id,
     action: "UPDATE_CONFIG",
-    summary: "Updated tournament settings / ruleset.",
+    summary: "Updated tournament settings and rules.",
     payload: patch as Record<string, unknown>,
   });
 
@@ -395,12 +543,14 @@ export async function updateTournamentConfig(
     timestamp: now,
   });
 
-  return getTournamentSnapshot(slug, token);
+  return getTournamentSnapshot(slug, token, currentUser);
 }
 
 export async function replaceImportedTeams(params: {
   slug: string;
   token: string | null;
+  userId?: string | null;
+  currentUser?: PublicUser | null;
   importedTeams: Array<{
     seed: number;
     name: string;
@@ -410,7 +560,7 @@ export async function replaceImportedTeams(params: {
   sourceLabel: string;
   importBehavior?: "replace" | "append";
 }) {
-  const t = await requireAdminTournament(params.slug, params.token);
+  const t = await requireAdminTournament(params.slug, params.token, params.userId);
   const db = getDb();
   const now = new Date().toISOString();
   const behavior = params.importBehavior ?? "replace";
@@ -431,7 +581,8 @@ export async function replaceImportedTeams(params: {
     const existingNames = new Set(
       existingTeams.map((tm) => tm.name.trim().toLowerCase()),
     );
-    let nextSeed = existingTeams.reduce((mx, tm) => Math.max(mx, tm.seed), 0) + 1;
+    let nextSeed =
+      existingTeams.reduce((mx, tm) => Math.max(mx, tm.seed), 0) + 1;
 
     for (const item of params.importedTeams) {
       const nameTrimmed = item.name.trim();
@@ -447,6 +598,8 @@ export async function replaceImportedTeams(params: {
       await db.insert(teams).values({
         id: teamId,
         tournamentId: t.id,
+        captainUserId: null,
+        inviteCode: generateInviteCode(),
         seed: nextSeed++,
         name: nameTrimmed,
         tag: item.tag.trim() || nameTrimmed.slice(0, 4).toUpperCase(),
@@ -458,6 +611,7 @@ export async function replaceImportedTeams(params: {
         await db.insert(teamMembers).values({
           id: newId(),
           teamId,
+          userId: null,
           slotIndex: m.slotIndex,
           role: m.role,
           gamerTag: m.gamerTag.trim(),
@@ -466,7 +620,10 @@ export async function replaceImportedTeams(params: {
       }
     }
 
-    if (t.status === "setup" && existingTeams.length + params.importedTeams.length >= 2) {
+    if (
+      t.status === "setup" &&
+      existingTeams.length + params.importedTeams.length >= 2
+    ) {
       await db
         .update(tournaments)
         .set({ status: "ready", updatedAt: now })
@@ -477,7 +634,11 @@ export async function replaceImportedTeams(params: {
       tournamentId: t.id,
       action: "IMPORT_TEAMS",
       summary: `Added ${params.importedTeams.length} teams from ${params.sourceLabel}.`,
-      payload: { count: params.importedTeams.length, source: params.sourceLabel, behavior },
+      payload: {
+        count: params.importedTeams.length,
+        source: params.sourceLabel,
+        behavior,
+      },
     });
 
     publishTournamentEvent({
@@ -486,7 +647,7 @@ export async function replaceImportedTeams(params: {
       timestamp: now,
     });
 
-    return getTournamentSnapshot(params.slug, params.token);
+    return getTournamentSnapshot(params.slug, params.token, params.currentUser);
   }
 
   if (params.importedTeams.length > t.teamCount) {
@@ -496,7 +657,7 @@ export async function replaceImportedTeams(params: {
     );
   }
 
-  // If replacing full roster while a bracket exists, clear previous matches/stages cleanly
+  await db.delete(ffaLobbies).where(eq(ffaLobbies.tournamentId, t.id));
   await db.delete(matches).where(eq(matches.tournamentId, t.id));
   await db.delete(stages).where(eq(stages.tournamentId, t.id));
   await db.delete(teams).where(eq(teams.tournamentId, t.id));
@@ -507,6 +668,8 @@ export async function replaceImportedTeams(params: {
     await db.insert(teams).values({
       id: teamId,
       tournamentId: t.id,
+      captainUserId: null,
+      inviteCode: generateInviteCode(),
       seed: item.seed > 0 ? item.seed : i + 1,
       name: item.name.trim(),
       tag: item.tag.trim() || item.name.trim().slice(0, 4).toUpperCase(),
@@ -518,6 +681,7 @@ export async function replaceImportedTeams(params: {
       await db.insert(teamMembers).values({
         id: newId(),
         teamId,
+        userId: null,
         slotIndex: m.slotIndex,
         role: m.role,
         gamerTag: m.gamerTag.trim(),
@@ -537,7 +701,11 @@ export async function replaceImportedTeams(params: {
     tournamentId: t.id,
     action: "IMPORT_TEAMS",
     summary: `Imported ${params.importedTeams.length} teams from ${params.sourceLabel}.`,
-    payload: { count: params.importedTeams.length, source: params.sourceLabel, behavior },
+    payload: {
+      count: params.importedTeams.length,
+      source: params.sourceLabel,
+      behavior,
+    },
   });
 
   publishTournamentEvent({
@@ -546,19 +714,21 @@ export async function replaceImportedTeams(params: {
     timestamp: now,
   });
 
-  return getTournamentSnapshot(params.slug, params.token);
+  return getTournamentSnapshot(params.slug, params.token, params.currentUser);
 }
 
 export async function addOrUpdateSingleTeam(params: {
   slug: string;
   token: string | null;
+  userId?: string | null;
+  currentUser?: PublicUser | null;
   teamId?: string;
   seed: number;
   name: string;
   tag: string;
   members: Array<{ slotIndex: number; role: "starter" | "sub"; gamerTag: string }>;
 }) {
-  const t = await requireAdminTournament(params.slug, params.token);
+  const t = await requireAdminTournament(params.slug, params.token, params.userId);
   const db = getDb();
   const now = new Date().toISOString();
 
@@ -578,6 +748,7 @@ export async function addOrUpdateSingleTeam(params: {
       await db.insert(teamMembers).values({
         id: newId(),
         teamId: params.teamId,
+        userId: null,
         slotIndex: m.slotIndex,
         role: m.role,
         gamerTag: m.gamerTag.trim(),
@@ -597,7 +768,7 @@ export async function addOrUpdateSingleTeam(params: {
       .where(eq(teams.tournamentId, t.id));
     if (existing.length >= t.teamCount) {
       throw new ServiceError(
-        `Tournament is full (${t.teamCount} teams max). Increase team count in settings first.`,
+        `Tournament is full (${t.teamCount} teams max). Increase team count in Team config first.`,
         400,
       );
     }
@@ -606,6 +777,8 @@ export async function addOrUpdateSingleTeam(params: {
     await db.insert(teams).values({
       id: teamId,
       tournamentId: t.id,
+      captainUserId: null,
+      inviteCode: generateInviteCode(),
       seed: params.seed,
       name: params.name.trim(),
       tag: params.tag.trim() || params.name.trim().slice(0, 4).toUpperCase(),
@@ -618,6 +791,7 @@ export async function addOrUpdateSingleTeam(params: {
       await db.insert(teamMembers).values({
         id: newId(),
         teamId,
+        userId: null,
         slotIndex: m.slotIndex,
         role: m.role,
         gamerTag: m.gamerTag.trim(),
@@ -638,15 +812,17 @@ export async function addOrUpdateSingleTeam(params: {
     timestamp: now,
   });
 
-  return getTournamentSnapshot(params.slug, params.token);
+  return getTournamentSnapshot(params.slug, params.token, params.currentUser);
 }
 
 export async function deleteTeam(
   slug: string,
   token: string | null,
   teamId: string,
+  userId?: string | null,
+  currentUser?: PublicUser | null,
 ) {
-  const t = await requireAdminTournament(slug, token);
+  const t = await requireAdminTournament(slug, token, userId);
   const db = getDb();
   const [team] = await db.select().from(teams).where(eq(teams.id, teamId));
   if (!team || team.tournamentId !== t.id) {
@@ -675,16 +851,279 @@ export async function deleteTeam(
     tournamentSlug: slug,
     timestamp: new Date().toISOString(),
   });
-  return getTournamentSnapshot(slug, token);
+  return getTournamentSnapshot(slug, token, currentUser);
+}
+
+export async function joinTournamentAsCaptain(params: {
+  slug: string;
+  user: PublicUser;
+  name: string;
+  tag?: string;
+  members?: Array<{ slotIndex: number; role: "starter" | "sub"; gamerTag: string }>;
+}) {
+  const t = await getTournamentOrThrow(params.slug);
+  if (!t.registrationOpen) {
+    throw new ServiceError("Registration is currently closed for this tournament.", 403);
+  }
+
+  const db = getDb();
+  const existingTeams = await db
+    .select()
+    .from(teams)
+    .where(eq(teams.tournamentId, t.id));
+
+  if (existingTeams.length >= t.teamCount) {
+    throw new ServiceError(
+      `Tournament is full (${t.teamCount} teams maximum).`,
+      400,
+    );
+  }
+
+  if (existingTeams.some((tm) => tm.captainUserId === params.user.id)) {
+    throw new ServiceError("You already registered a team in this tournament.", 409);
+  }
+
+  const existingIds = existingTeams.map((tm) => tm.id);
+  if (existingIds.length > 0) {
+    const memberHit = await db
+      .select()
+      .from(teamMembers)
+      .where(
+        and(
+          inArray(teamMembers.teamId, existingIds),
+          eq(teamMembers.userId, params.user.id),
+        ),
+      );
+    if (memberHit.length > 0) {
+      throw new ServiceError("You are already on a roster in this tournament.", 409);
+    }
+  }
+
+  const cleanName = params.name.trim();
+  if (
+    existingTeams.some(
+      (tm) => tm.name.trim().toLowerCase() === cleanName.toLowerCase(),
+    )
+  ) {
+    throw new ServiceError(`Team "${cleanName}" is already registered.`, 409);
+  }
+
+  const now = new Date().toISOString();
+  const teamId = newId();
+  const inviteCode = generateInviteCode();
+  const nextSeed =
+    existingTeams.reduce((mx, tm) => Math.max(mx, tm.seed), 0) + 1;
+
+  await db.insert(teams).values({
+    id: teamId,
+    tournamentId: t.id,
+    captainUserId: params.user.id,
+    inviteCode,
+    seed: nextSeed,
+    name: cleanName,
+    tag: (params.tag ?? "").trim() || cleanName.slice(0, 4).toUpperCase(),
+    checkedIn: !t.checkInOpen,
+    createdAt: now,
+  });
+
+  // Always link the captain as Starter #1 unless custom members already cover it
+  const suppliedMembers = (params.members ?? []).filter((m) => m.gamerTag.trim());
+  if (suppliedMembers.length > 0) {
+    for (let i = 0; i < suppliedMembers.length; i++) {
+      const m = suppliedMembers[i];
+      await db.insert(teamMembers).values({
+        id: newId(),
+        teamId,
+        userId: i === 0 ? params.user.id : null,
+        slotIndex: m.slotIndex,
+        role: m.role,
+        gamerTag: m.gamerTag.trim(),
+        contact: "",
+      });
+    }
+  } else {
+    await db.insert(teamMembers).values({
+      id: newId(),
+      teamId,
+      userId: params.user.id,
+      slotIndex: 1,
+      role: "starter",
+      gamerTag: params.user.username,
+      contact: "",
+    });
+  }
+
+  if (t.status === "setup" && existingTeams.length + 1 >= 2) {
+    await db
+      .update(tournaments)
+      .set({ status: "ready", updatedAt: now })
+      .where(eq(tournaments.id, t.id));
+  }
+
+  await addAuditLog({
+    tournamentId: t.id,
+    action: "PLAYER_JOIN_TEAM",
+    actor: params.user.username,
+    summary: `${params.user.username} registered team "${cleanName}".`,
+  });
+
+  publishTournamentEvent({
+    type: "teams.updated",
+    tournamentSlug: params.slug,
+    timestamp: now,
+  });
+
+  return getTournamentSnapshot(params.slug, null, params.user);
+}
+
+export async function joinTeamByInviteCode(params: {
+  slug: string;
+  user: PublicUser;
+  inviteCode: string;
+  gamerTag?: string;
+}) {
+  const t = await getTournamentOrThrow(params.slug);
+  if (!t.registrationOpen) {
+    throw new ServiceError("Registration is closed for this tournament.", 403);
+  }
+
+  const db = getDb();
+  const normalizedCode = params.inviteCode.trim().toUpperCase();
+  const [team] = await db
+    .select()
+    .from(teams)
+    .where(
+      and(
+        eq(teams.tournamentId, t.id),
+        eq(teams.inviteCode, normalizedCode),
+      ),
+    );
+
+  if (!team) {
+    throw new ServiceError("Team invite code not found for this tournament.", 404);
+  }
+
+  const allTournamentTeams = await db
+    .select({ id: teams.id, captainUserId: teams.captainUserId })
+    .from(teams)
+    .where(eq(teams.tournamentId, t.id));
+
+  if (allTournamentTeams.some((tm) => tm.captainUserId === params.user.id)) {
+    throw new ServiceError("You already captain a team in this tournament.", 409);
+  }
+
+  const teamIdsList = allTournamentTeams.map((tm) => tm.id);
+  const existingMembers = await db
+    .select()
+    .from(teamMembers)
+    .where(inArray(teamMembers.teamId, teamIdsList));
+
+  if (existingMembers.some((m) => m.userId === params.user.id)) {
+    throw new ServiceError("You already joined a roster in this tournament.", 409);
+  }
+
+  const targetMembers = existingMembers.filter((m) => m.teamId === team.id);
+  const starters = targetMembers.filter((m) => m.role === "starter");
+  const subs = targetMembers.filter((m) => m.role === "sub");
+
+  let role: "starter" | "sub";
+  let slotIndex: number;
+  if (starters.length < t.playersPerTeam) {
+    role = "starter";
+    slotIndex = starters.length + 1;
+  } else if (subs.length < t.subsPerTeam) {
+    role = "sub";
+    slotIndex = subs.length + 1;
+  } else {
+    throw new ServiceError(
+      `Team "${team.name}" roster is full (${t.playersPerTeam} starters, ${t.subsPerTeam} subs).`,
+      400,
+    );
+  }
+
+  const tagName = (params.gamerTag ?? "").trim() || params.user.username;
+  await db.insert(teamMembers).values({
+    id: newId(),
+    teamId: team.id,
+    userId: params.user.id,
+    slotIndex,
+    role,
+    gamerTag: tagName,
+    contact: "",
+  });
+
+  await addAuditLog({
+    tournamentId: t.id,
+    action: "TEAM_MEMBER_JOINED",
+    actor: params.user.username,
+    summary: `${tagName} joined "${team.name}" via invite code.`,
+  });
+
+  publishTournamentEvent({
+    type: "teams.updated",
+    tournamentSlug: params.slug,
+    timestamp: new Date().toISOString(),
+  });
+
+  return getTournamentSnapshot(params.slug, null, params.user);
+}
+
+export async function toggleTeamCheckIn(params: {
+  slug: string;
+  teamId: string;
+  checkedIn: boolean;
+  adminToken?: string | null;
+  user?: PublicUser | null;
+}) {
+  const t = await getTournamentOrThrow(params.slug);
+  const db = getDb();
+  const [team] = await db.select().from(teams).where(eq(teams.id, params.teamId));
+  if (!team || team.tournamentId !== t.id) {
+    throw new ServiceError("Team not found.", 404);
+  }
+
+  const isAdmin =
+    verifyAdminToken(params.adminToken, t.adminTokenHash) ||
+    Boolean(params.user && t.ownerUserId === params.user.id);
+  const isCaptain = Boolean(params.user && team.captainUserId === params.user.id);
+
+  if (!isAdmin && !(t.checkInOpen && isCaptain)) {
+    throw new ServiceError(
+      "Check-in is currently closed or you do not have permission.",
+      403,
+    );
+  }
+
+  await db
+    .update(teams)
+    .set({ checkedIn: params.checkedIn })
+    .where(eq(teams.id, team.id));
+
+  await addAuditLog({
+    tournamentId: t.id,
+    action: "TEAM_CHECK_IN",
+    actor: params.user?.username ?? "Admin",
+    summary: `${team.name} marked as ${params.checkedIn ? "checked in" : "not checked in"}.`,
+  });
+
+  publishTournamentEvent({
+    type: "teams.updated",
+    tournamentSlug: params.slug,
+    timestamp: new Date().toISOString(),
+  });
+
+  return getTournamentSnapshot(params.slug, params.adminToken, params.user);
 }
 
 export async function generateBracketAction(params: {
   slug: string;
   token: string | null;
+  userId?: string | null;
+  currentUser?: PublicUser | null;
   formatType?: FormatType;
   bestOf?: number;
 }) {
-  const t = await requireAdminTournament(params.slug, params.token);
+  const t = await requireAdminTournament(params.slug, params.token, params.userId);
   const db = getDb();
   const now = new Date().toISOString();
 
@@ -696,15 +1135,29 @@ export async function generateBracketAction(params: {
 
   if (teamRows.length < 2) {
     throw new ServiceError(
-      "Import or add at least 2 teams before generating a bracket.",
+      "Add at least 2 teams before generating a bracket.",
       400,
     );
   }
 
   const formatType = params.formatType ?? t.formatType;
+  if (formatType === "ffa_lobbies") {
+    return generateFfaLobbiesAction({
+      slug: params.slug,
+      token: params.token,
+      userId: params.userId,
+      currentUser: params.currentUser,
+      teamsPerLobby: Math.min(20, Math.max(4, teamRows.length)),
+      gamesCount: 4,
+      pointsPerKill: 1,
+      placementPoints: DEFAULT_PLACEMENT_POINTS,
+      stageName: "Lobby Stage",
+    });
+  }
+
   const bestOf = params.bestOf ?? t.defaultBestOf;
 
-  // Clear previous stages & matches
+  await db.delete(ffaLobbies).where(eq(ffaLobbies.tournamentId, t.id));
   await db.delete(matches).where(eq(matches.tournamentId, t.id));
   await db.delete(stages).where(eq(stages.tournamentId, t.id));
 
@@ -754,14 +1207,16 @@ export async function generateBracketAction(params: {
     timestamp: now,
   });
 
-  return getTournamentSnapshot(params.slug, params.token);
+  return getTournamentSnapshot(params.slug, params.token, params.currentUser);
 }
 
 export async function generateNextSwissRoundAction(
   slug: string,
   token: string | null,
+  userId?: string | null,
+  currentUser?: PublicUser | null,
 ) {
-  const t = await requireAdminTournament(slug, token);
+  const t = await requireAdminTournament(slug, token, userId);
   const db = getDb();
   const now = new Date().toISOString();
 
@@ -819,25 +1274,29 @@ export async function generateNextSwissRoundAction(
     timestamp: now,
   });
 
-  return getTournamentSnapshot(slug, token);
+  return getTournamentSnapshot(slug, token, currentUser);
 }
 
 export async function addCustomMatchAction(params: {
   slug: string;
   token: string | null;
+  userId?: string | null;
+  currentUser?: PublicUser | null;
   code: string;
   round: number;
   bracketSection: BracketSection;
   bestOf: number;
 }) {
-  const t = await requireAdminTournament(params.slug, params.token);
+  const t = await requireAdminTournament(params.slug, params.token, params.userId);
   const db = getDb();
   const now = new Date().toISOString();
 
-  let [stage] = await db
+  const stageRows = await db
     .select()
     .from(stages)
-    .where(eq(stages.tournamentId, t.id));
+    .where(eq(stages.tournamentId, t.id))
+    .orderBy(desc(stages.stageOrder));
+  let stage = stageRows[0];
   if (!stage) {
     stage = {
       id: newId(),
@@ -897,7 +1356,7 @@ export async function addCustomMatchAction(params: {
     timestamp: now,
   });
 
-  return getTournamentSnapshot(params.slug, params.token);
+  return getTournamentSnapshot(params.slug, params.token, params.currentUser);
 }
 
 async function persistEngineMatches(
@@ -933,6 +1392,8 @@ async function persistEngineMatches(
 export async function mutateMatchAction(params: {
   slug: string;
   token: string | null;
+  userId?: string | null;
+  currentUser?: PublicUser | null;
   matchId: string;
   payload:
     | {
@@ -978,7 +1439,7 @@ export async function mutateMatchAction(params: {
         forceCascade?: boolean;
       };
 }) {
-  const t = await requireAdminTournament(params.slug, params.token);
+  const t = await requireAdminTournament(params.slug, params.token, params.userId);
   const db = getDb();
   const now = new Date().toISOString();
 
@@ -1037,6 +1498,12 @@ export async function mutateMatchAction(params: {
           notes: g.notes ?? "",
         });
       }
+    }
+
+    // Clear disputed reports once admin updates or resolves score
+    const updatedTarget = res.matches.find((m) => m.id === target.id);
+    if (updatedTarget && updatedTarget.status === "completed") {
+      await db.delete(matchReports).where(eq(matchReports.matchId, target.id));
     }
 
     await addAuditLog({
@@ -1143,6 +1610,7 @@ export async function mutateMatchAction(params: {
 
     await persistEngineMatches(res.changedMatchIds, res.matches);
     await db.delete(matchGames).where(eq(matchGames.matchId, target.id));
+    await db.delete(matchReports).where(eq(matchReports.matchId, target.id));
 
     await addAuditLog({
       tournamentId: t.id,
@@ -1158,5 +1626,477 @@ export async function mutateMatchAction(params: {
     detail: { matchId: target.id },
   });
 
-  return getTournamentSnapshot(params.slug, params.token);
+  return getTournamentSnapshot(params.slug, params.token, params.currentUser);
+}
+
+export async function submitCaptainMatchReport(params: {
+  slug: string;
+  matchId: string;
+  user: PublicUser;
+  sideAScore: number;
+  sideBScore: number;
+  proofNote?: string;
+  dispute?: boolean;
+}) {
+  const t = await getTournamentOrThrow(params.slug);
+  if (!t.allowSelfReport) {
+    throw new ServiceError(
+      "Captain score reporting is disabled for this tournament.",
+      403,
+    );
+  }
+
+  const db = getDb();
+  const allMatches = await db
+    .select()
+    .from(matches)
+    .where(eq(matches.tournamentId, t.id));
+  const target = allMatches.find((m) => m.id === params.matchId);
+  if (!target) {
+    throw new ServiceError("Match not found.", 404);
+  }
+  if (target.status === "completed" || target.status === "bye" || target.status === "pending") {
+    throw new ServiceError(
+      `Cannot submit player report while match status is ${target.status}.`,
+      400,
+    );
+  }
+
+  const teamIds = [target.sideATeamId, target.sideBTeamId].filter(
+    (x): x is string => Boolean(x),
+  );
+  if (teamIds.length < 2) {
+    throw new ServiceError("Both teams must be assigned before reporting.", 400);
+  }
+
+  const matchTeams = await db
+    .select()
+    .from(teams)
+    .where(inArray(teams.id, teamIds));
+  const members = await db
+    .select()
+    .from(teamMembers)
+    .where(inArray(teamMembers.teamId, teamIds));
+
+  const sideA = matchTeams.find((tm) => tm.id === target.sideATeamId);
+  const sideB = matchTeams.find((tm) => tm.id === target.sideBTeamId);
+
+  const isSideA =
+    sideA?.captainUserId === params.user.id ||
+    members.some((m) => m.teamId === target.sideATeamId && m.userId === params.user.id);
+  const isSideB =
+    sideB?.captainUserId === params.user.id ||
+    members.some((m) => m.teamId === target.sideBTeamId && m.userId === params.user.id);
+
+  if (!isSideA && !isSideB) {
+    throw new ServiceError(
+      "Only registered captains or roster players in this match can submit score reports.",
+      403,
+    );
+  }
+
+  const side: SlotSide = isSideA ? "A" : "B";
+  const now = new Date().toISOString();
+
+  await db
+    .delete(matchReports)
+    .where(and(eq(matchReports.matchId, target.id), eq(matchReports.side, side)));
+
+  await db.insert(matchReports).values({
+    id: newId(),
+    matchId: target.id,
+    side,
+    reportedByUserId: params.user.id,
+    sideAScore: Math.max(0, params.sideAScore),
+    sideBScore: Math.max(0, params.sideBScore),
+    proofNote: (params.proofNote ?? "").trim(),
+    disputed: Boolean(params.dispute),
+    createdAt: now,
+    updatedAt: now,
+  });
+
+  const reports = await db
+    .select()
+    .from(matchReports)
+    .where(eq(matchReports.matchId, target.id));
+
+  const reportA = reports.find((r) => r.side === "A");
+  const reportB = reports.find((r) => r.side === "B");
+
+  if (params.dispute || reportA?.disputed || reportB?.disputed) {
+    await db
+      .update(matches)
+      .set({ status: "disputed", updatedAt: now })
+      .where(eq(matches.id, target.id));
+
+    await addAuditLog({
+      tournamentId: t.id,
+      action: "MATCH_DISPUTED",
+      actor: params.user.username,
+      summary: `${target.code}: Side ${side} flagged match as disputed.`,
+    });
+  } else if (reportA && reportB) {
+    if (
+      reportA.sideAScore === reportB.sideAScore &&
+      reportA.sideBScore === reportB.sideBScore &&
+      reportA.sideAScore !== reportA.sideBScore
+    ) {
+      const winnerSide: SlotSide =
+        reportA.sideAScore > reportA.sideBScore ? "A" : "B";
+      const res = applyMatchUpdate({
+        matches: allMatches,
+        matchId: target.id,
+        sideAScore: reportA.sideAScore,
+        sideBScore: reportA.sideBScore,
+        status: "completed",
+        overrideWinnerSide: winnerSide,
+        now,
+      });
+
+      if (res.ok) {
+        await persistEngineMatches(res.changedMatchIds, res.matches);
+        await addAuditLog({
+          tournamentId: t.id,
+          action: "CAPTAIN_SCORE_CONFIRMED",
+          actor: params.user.username,
+          summary: `${target.code}: both sides confirmed ${reportA.sideAScore}-${reportA.sideBScore}.`,
+        });
+      } else {
+        await db
+          .update(matches)
+          .set({ status: "disputed", updatedAt: now })
+          .where(eq(matches.id, target.id));
+      }
+    } else {
+      await db
+        .update(matches)
+        .set({ status: "disputed", updatedAt: now })
+        .where(eq(matches.id, target.id));
+
+      await addAuditLog({
+        tournamentId: t.id,
+        action: "MATCH_SCORE_MISMATCH",
+        actor: params.user.username,
+        summary: `${target.code}: conflicting reports (${reportA.sideAScore}-${reportA.sideBScore} vs ${reportB.sideAScore}-${reportB.sideBScore}).`,
+      });
+    }
+  } else {
+    if (target.status === "ready") {
+      await db
+        .update(matches)
+        .set({ status: "live", updatedAt: now })
+        .where(eq(matches.id, target.id));
+    }
+    await addAuditLog({
+      tournamentId: t.id,
+      action: "CAPTAIN_SCORE_SUBMITTED",
+      actor: params.user.username,
+      summary: `${target.code}: Side ${side} submitted ${params.sideAScore}-${params.sideBScore}; awaiting opponent confirmation.`,
+    });
+  }
+
+  publishTournamentEvent({
+    type: "match.updated",
+    tournamentSlug: params.slug,
+    timestamp: now,
+    detail: { matchId: target.id },
+  });
+
+  return getTournamentSnapshot(params.slug, null, params.user);
+}
+
+export async function generateFfaLobbiesAction(params: {
+  slug: string;
+  token: string | null;
+  userId?: string | null;
+  currentUser?: PublicUser | null;
+  teamsPerLobby: number;
+  gamesCount: number;
+  pointsPerKill: number;
+  placementPoints?: Record<number, number>;
+  stageName?: string;
+}) {
+  const t = await requireAdminTournament(params.slug, params.token, params.userId);
+  const db = getDb();
+  const now = new Date().toISOString();
+
+  const teamRows = await db
+    .select()
+    .from(teams)
+    .where(eq(teams.tournamentId, t.id))
+    .orderBy(asc(teams.seed));
+
+  if (teamRows.length < 2) {
+    throw new ServiceError("Add at least 2 teams before creating FFA lobbies.", 400);
+  }
+
+  const buckets = snakeDistributeTeams(teamRows, params.teamsPerLobby);
+  const placementPointsJson = JSON.stringify(
+    params.placementPoints ?? DEFAULT_PLACEMENT_POINTS,
+  );
+
+  await db.delete(ffaLobbies).where(eq(ffaLobbies.tournamentId, t.id));
+  await db.delete(matches).where(eq(matches.tournamentId, t.id));
+  await db.delete(stages).where(eq(stages.tournamentId, t.id));
+
+  const stageId = newId();
+  await db.insert(stages).values({
+    id: stageId,
+    tournamentId: t.id,
+    name: params.stageName ?? "Lobby Stage",
+    stageOrder: 1,
+    formatType: "ffa_lobbies",
+    configJson: JSON.stringify({
+      teamsPerLobby: params.teamsPerLobby,
+      gamesCount: params.gamesCount,
+      pointsPerKill: params.pointsPerKill,
+    }),
+  });
+
+  for (let idx = 0; idx < buckets.length; idx++) {
+    const lobbyId = newId();
+    const label =
+      buckets.length === 1
+        ? "Main Lobby"
+        : `Lobby ${String.fromCharCode(65 + idx)}`;
+
+    await db.insert(ffaLobbies).values({
+      id: lobbyId,
+      tournamentId: t.id,
+      stageId,
+      name: label,
+      lobbyOrder: idx + 1,
+      gamesCount: params.gamesCount,
+      pointsPerKill: params.pointsPerKill,
+      placementPointsJson,
+      status: "live",
+      createdAt: now,
+    });
+
+    for (let slot = 0; slot < buckets[idx].length; slot++) {
+      await db.insert(ffaLobbyTeams).values({
+        id: newId(),
+        lobbyId,
+        teamId: buckets[idx][slot].id,
+        slotNumber: slot + 1,
+      });
+    }
+  }
+
+  await db
+    .update(tournaments)
+    .set({
+      formatType: "ffa_lobbies",
+      status: "live",
+      configLocked: true,
+      updatedAt: now,
+    })
+    .where(eq(tournaments.id, t.id));
+
+  await addAuditLog({
+    tournamentId: t.id,
+    action: "GENERATE_FFA_LOBBIES",
+    summary: `Generated ${buckets.length} FFA lobby/lobbies (${params.gamesCount} games, ${params.pointsPerKill} pt/kill).`,
+  });
+
+  publishTournamentEvent({
+    type: "bracket.generated",
+    tournamentSlug: params.slug,
+    timestamp: now,
+  });
+
+  return getTournamentSnapshot(params.slug, params.token, params.currentUser);
+}
+
+export async function upsertFfaGameScoresAction(params: {
+  slug: string;
+  token: string | null;
+  userId?: string | null;
+  currentUser?: PublicUser | null;
+  lobbyId: string;
+  gameNumber: number;
+  entries: Array<{ teamId: string; placement: number; kills: number }>;
+}) {
+  const t = await requireAdminTournament(params.slug, params.token, params.userId);
+  const db = getDb();
+  const now = new Date().toISOString();
+
+  const [lobby] = await db
+    .select()
+    .from(ffaLobbies)
+    .where(eq(ffaLobbies.id, params.lobbyId));
+  if (!lobby || lobby.tournamentId !== t.id) {
+    throw new ServiceError("FFA lobby not found.", 404);
+  }
+  if (params.gameNumber < 1 || params.gameNumber > lobby.gamesCount) {
+    throw new ServiceError(`Game number must be between 1 and ${lobby.gamesCount}.`, 400);
+  }
+
+  await db
+    .delete(ffaGameScores)
+    .where(
+      and(
+        eq(ffaGameScores.lobbyId, lobby.id),
+        eq(ffaGameScores.gameNumber, params.gameNumber),
+      ),
+    );
+
+  for (const item of params.entries) {
+    await db.insert(ffaGameScores).values({
+      id: newId(),
+      lobbyId: lobby.id,
+      teamId: item.teamId,
+      gameNumber: params.gameNumber,
+      placement: Math.max(0, item.placement),
+      kills: Math.max(0, item.kills),
+      updatedAt: now,
+    });
+  }
+
+  await addAuditLog({
+    tournamentId: t.id,
+    action: "UPDATE_FFA_SCORES",
+    summary: `${lobby.name}: saved Game ${params.gameNumber} placements and kills.`,
+  });
+
+  publishTournamentEvent({
+    type: "match.updated",
+    tournamentSlug: params.slug,
+    timestamp: now,
+  });
+
+  return getTournamentSnapshot(params.slug, params.token, params.currentUser);
+}
+
+export async function advanceFfaTopTeamsAction(params: {
+  slug: string;
+  token: string | null;
+  userId?: string | null;
+  currentUser?: PublicUser | null;
+  sourceStageId: string;
+  topPerLobby: number;
+  targetFormat: "ffa_lobbies" | "single_elimination" | "double_elimination";
+  gamesCount?: number;
+  bestOf?: number;
+}) {
+  const t = await requireAdminTournament(params.slug, params.token, params.userId);
+  const db = getDb();
+  const now = new Date().toISOString();
+
+  const snapshotBefore = await getTournamentSnapshot(
+    params.slug,
+    params.token,
+    params.currentUser,
+  );
+  const sourceLobbies = snapshotBefore.ffaLobbies.filter(
+    (l) => l.stageId === params.sourceStageId,
+  );
+  if (sourceLobbies.length === 0) {
+    throw new ServiceError("No FFA lobbies found in that stage.", 404);
+  }
+
+  const advancing: Array<FfaStandingRow> = [];
+  for (const lobby of sourceLobbies) {
+    advancing.push(...lobby.standings.slice(0, params.topPerLobby));
+  }
+
+  // Re-rank advancing qualifiers by overall points
+  advancing.sort(
+    (a, b) =>
+      b.totalPoints - a.totalPoints ||
+      b.placementPoints - a.placementPoints ||
+      b.totalKills - a.totalKills ||
+      a.seed - b.seed,
+  );
+
+  if (advancing.length < 2) {
+    throw new ServiceError("At least 2 advancing teams are needed for the next stage.", 400);
+  }
+
+  const teamById = new Map(snapshotBefore.teams.map((tm) => [tm.id, tm]));
+  const qualifiedTeams: EngineTeam[] = advancing.map((row, idx) => {
+    const base = teamById.get(row.teamId)!;
+    return {
+      ...base,
+      seed: idx + 1,
+    };
+  });
+
+  const nextOrder =
+    snapshotBefore.stages.reduce((mx, s) => Math.max(mx, s.stageOrder), 0) + 1;
+  const newStageId = newId();
+
+  if (params.targetFormat === "ffa_lobbies") {
+    const gamesCount = params.gamesCount ?? sourceLobbies[0].gamesCount;
+    const pointsPerKill = sourceLobbies[0].pointsPerKill;
+    const placementPointsJson = sourceLobbies[0].placementPointsJson;
+
+    await db.insert(stages).values({
+      id: newStageId,
+      tournamentId: t.id,
+      name: `Finals Lobby (Top ${qualifiedTeams.length})`,
+      stageOrder: nextOrder,
+      formatType: "ffa_lobbies",
+      configJson: JSON.stringify({ gamesCount, pointsPerKill }),
+    });
+
+    const finalsLobbyId = newId();
+    await db.insert(ffaLobbies).values({
+      id: finalsLobbyId,
+      tournamentId: t.id,
+      stageId: newStageId,
+      name: "Finals Lobby",
+      lobbyOrder: nextOrder * 10,
+      gamesCount,
+      pointsPerKill,
+      placementPointsJson,
+      status: "live",
+      createdAt: now,
+    });
+
+    for (let idx = 0; idx < qualifiedTeams.length; idx++) {
+      await db.insert(ffaLobbyTeams).values({
+        id: newId(),
+        lobbyId: finalsLobbyId,
+        teamId: qualifiedTeams[idx].id,
+        slotNumber: idx + 1,
+      });
+    }
+  } else {
+    const bestOf = params.bestOf ?? t.defaultBestOf;
+    await db.insert(stages).values({
+      id: newStageId,
+      tournamentId: t.id,
+      name: `Playoffs (Top ${qualifiedTeams.length})`,
+      stageOrder: nextOrder,
+      formatType: params.targetFormat,
+      configJson: JSON.stringify({ bestOf }),
+    });
+
+    const playoffMatches = generateBracketForFormat({
+      formatType: params.targetFormat,
+      tournamentId: t.id,
+      stageId: newStageId,
+      teams: qualifiedTeams,
+      bestOf,
+      now,
+    });
+    for (const m of playoffMatches) {
+      await db.insert(matches).values(m);
+    }
+  }
+
+  await addAuditLog({
+    tournamentId: t.id,
+    action: "FFA_ADVANCE_STAGE",
+    summary: `Advanced top ${qualifiedTeams.length} teams into ${params.targetFormat === "ffa_lobbies" ? "Finals Lobby" : "Playoff Bracket"}.`,
+  });
+
+  publishTournamentEvent({
+    type: "bracket.generated",
+    tournamentSlug: params.slug,
+    timestamp: now,
+  });
+
+  return getTournamentSnapshot(params.slug, params.token, params.currentUser);
 }
