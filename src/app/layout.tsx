@@ -1,5 +1,9 @@
+import { Suspense } from "react";
 import type { Metadata } from "next";
 import { Albert_Sans, Barlow_Condensed, JetBrains_Mono } from "next/font/google";
+import { connection } from "next/server";
+import { I18nProvider } from "@/components/I18nProvider";
+import { getServerLocale } from "@/lib/i18n-server";
 import "./globals.css";
 
 const barlowCondensed = Barlow_Condensed({
@@ -26,6 +30,16 @@ export const metadata: Metadata = {
     "Open-source tournament arena with config-matched Excel and CSV roster import, interactive SVG DAG brackets, and live score overrides.",
 };
 
+async function LocaleBoundary({ children }: { children: React.ReactNode }) {
+  await connection();
+  const locale = await getServerLocale();
+  return (
+    <I18nProvider key={locale} initialLocale={locale}>
+      {children}
+    </I18nProvider>
+  );
+}
+
 export default function RootLayout({
   children,
 }: Readonly<{
@@ -37,7 +51,9 @@ export default function RootLayout({
       className={`${barlowCondensed.variable} ${albertSans.variable} ${jetbrainsMono.variable} h-full antialiased`}
     >
       <body className="min-h-full flex flex-col bg-arena-ground text-arena-ink">
-        {children}
+        <Suspense fallback={<div className="min-h-full bg-arena-ground" />}>
+          <LocaleBoundary>{children}</LocaleBoundary>
+        </Suspense>
       </body>
     </html>
   );

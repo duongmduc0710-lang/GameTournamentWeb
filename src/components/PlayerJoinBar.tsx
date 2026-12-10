@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { Check, CheckCircle2, Copy, KeyRound, UserPlus, X } from "lucide-react";
 import type { TournamentSnapshot } from "@/lib/tournament-service";
+import { useI18n } from "./I18nProvider";
 
 interface PlayerJoinBarProps {
   snapshot: TournamentSnapshot;
@@ -16,6 +17,7 @@ export function PlayerJoinBar({
   initialInviteCode,
   onUpdated,
 }: PlayerJoinBarProps) {
+  const { t } = useI18n();
   const { tournament, currentUser, myTeamId, teams } = snapshot;
   const myTeam = myTeamId ? teams.find((t) => t.id === myTeamId) : undefined;
 
@@ -161,7 +163,9 @@ export function PlayerJoinBar({
                 : "border-arena-rule bg-arena-card text-arena-muted"
             }`}
           >
-            Registration {tournament.registrationOpen ? "open" : "closed"}
+            {tournament.registrationOpen
+              ? t("join.regOpen")
+              : t("join.regClosed")}
           </span>
           <span
             className={`rounded border px-2 py-0.5 font-medium ${
@@ -170,13 +174,17 @@ export function PlayerJoinBar({
                 : "border-arena-rule bg-arena-card text-arena-muted"
             }`}
           >
-            Check-in {tournament.checkInOpen ? "open" : "closed"}
+            {tournament.checkInOpen
+              ? t("join.checkOpen")
+              : t("join.checkClosed")}
           </span>
 
           {myTeam && (
             <span className="font-semibold text-arena-ink">
-              Your team: {myTeam.tag ? `[${myTeam.tag}] ` : ""}
-              {myTeam.name} (#{myTeam.seed})
+              {t("join.yourTeam", {
+                team: `${myTeam.tag ? `[${myTeam.tag}] ` : ""}${myTeam.name}`,
+                seed: myTeam.seed,
+              })}
             </span>
           )}
         </div>
@@ -196,8 +204,8 @@ export function PlayerJoinBar({
                     <Copy className="h-3.5 w-3.5" />
                   )}
                   {copiedInvite
-                    ? "Copied invite link"
-                    : `Invite code: ${myTeam.inviteCode}`}
+                    ? t("join.copiedInvite")
+                    : t("join.inviteCodeBtn", { code: myTeam.inviteCode })}
                 </button>
               )}
 
@@ -215,7 +223,9 @@ export function PlayerJoinBar({
                     }`}
                   >
                     <CheckCircle2 className="h-3.5 w-3.5" />
-                    {myTeam.checkedIn ? "Checked in" : "Check in now"}
+                    {myTeam.checkedIn
+                      ? t("join.checkedIn")
+                      : t("join.checkInNow")}
                   </button>
                 )}
             </>
@@ -227,7 +237,7 @@ export function PlayerJoinBar({
                   className="inline-flex items-center gap-1.5 whitespace-nowrap rounded bg-signal px-3.5 py-1.5 text-xs font-bold text-signal-ink hover:bg-signal-hover"
                 >
                   <UserPlus className="h-3.5 w-3.5" />
-                  Sign in to join
+                  {t("join.signInToJoin")}
                 </Link>
               </div>
             )
@@ -239,7 +249,7 @@ export function PlayerJoinBar({
                 className="inline-flex items-center gap-1.5 whitespace-nowrap rounded bg-signal px-3.5 py-1.5 text-xs font-bold text-signal-ink hover:bg-signal-hover"
               >
                 <UserPlus className="h-3.5 w-3.5" />
-                Join tournament
+                {t("join.joinBtn")}
               </button>
             )
           )}
@@ -252,7 +262,7 @@ export function PlayerJoinBar({
           <div className="w-full max-w-lg rounded border border-arena-rule-strong bg-arena-panel p-5">
             <div className="flex items-center justify-between border-b border-arena-rule pb-3">
               <h3 className="font-display-arena text-2xl text-arena-ink">
-                Join {tournament.title}
+                {t("join.modalTitle", { title: tournament.title })}
               </h3>
               <button
                 type="button"
@@ -274,7 +284,7 @@ export function PlayerJoinBar({
                     : "border border-arena-rule bg-arena-card text-arena-ink-2"
                 }`}
               >
-                Register new team
+                {t("join.registerNewTeam")}
               </button>
               <button
                 type="button"
@@ -286,7 +296,7 @@ export function PlayerJoinBar({
                 }`}
               >
                 <KeyRound className="h-3.5 w-3.5" />
-                Use team invite code
+                {t("join.useInviteCode")}
               </button>
             </div>
 
@@ -300,7 +310,7 @@ export function PlayerJoinBar({
                 )}
                 <div className="grid gap-3 sm:grid-cols-3">
                   <label className="text-xs text-arena-muted sm:col-span-2">
-                    Team name
+                    {t("join.teamName")}
                     <input
                       required
                       value={teamName}
@@ -310,7 +320,7 @@ export function PlayerJoinBar({
                     />
                   </label>
                   <label className="text-xs text-arena-muted">
-                    Tag
+                    {t("join.tag")}
                     <input
                       value={teamTag}
                       onChange={(e) => setTeamTag(e.target.value)}
@@ -348,21 +358,21 @@ export function PlayerJoinBar({
                     onClick={() => setJoinOpen(false)}
                     className="rounded border border-arena-rule bg-arena-card px-4 py-2 text-xs text-arena-ink-2"
                   >
-                    Cancel
+                    {t("join.cancel")}
                   </button>
                   <button
                     type="submit"
                     disabled={busy || isFull}
                     className="rounded bg-signal px-4 py-2 text-xs font-bold text-signal-ink hover:bg-signal-hover disabled:opacity-50"
                   >
-                    Register team
+                    {t("join.registerTeam")}
                   </button>
                 </div>
               </form>
             ) : (
               <form onSubmit={handleJoinByCode} className="mt-4 space-y-3">
                 <label className="block text-xs text-arena-muted">
-                  Team invite code
+                  {t("join.inviteLabel")}
                   <input
                     required
                     value={inviteCode}
@@ -372,7 +382,7 @@ export function PlayerJoinBar({
                   />
                 </label>
                 <label className="block text-xs text-arena-muted">
-                  Your in-game name / tag
+                  {t("join.ignLabel")}
                   <input
                     value={gamerTag}
                     onChange={(e) => setGamerTag(e.target.value)}
@@ -386,14 +396,14 @@ export function PlayerJoinBar({
                     onClick={() => setJoinOpen(false)}
                     className="rounded border border-arena-rule bg-arena-card px-4 py-2 text-xs text-arena-ink-2"
                   >
-                    Cancel
+                    {t("join.cancel")}
                   </button>
                   <button
                     type="submit"
                     disabled={busy}
                     className="rounded bg-signal px-4 py-2 text-xs font-bold text-signal-ink hover:bg-signal-hover disabled:opacity-50"
                   >
-                    Join team
+                    {t("join.joinTeam")}
                   </button>
                 </div>
               </form>

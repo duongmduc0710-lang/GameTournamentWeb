@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import { ZoomIn, ZoomOut } from "lucide-react";
 import type { MatchWithGames, TeamWithMembers } from "@/lib/tournament-service";
+import { useI18n } from "./I18nProvider";
 
 interface BracketBoardProps {
   matches: MatchWithGames[];
@@ -196,6 +197,7 @@ function MatchCardContent({
   isSelected,
   onSelect,
   compact,
+  statusLabel,
 }: {
   match: MatchWithGames;
   teamMap: Map<string, TeamWithMembers>;
@@ -203,6 +205,7 @@ function MatchCardContent({
   isSelected: boolean;
   onSelect: () => void;
   compact?: boolean;
+  statusLabel: string;
 }) {
   const teamA = match.sideATeamId ? teamMap.get(match.sideATeamId) : undefined;
   const teamB = match.sideBTeamId ? teamMap.get(match.sideBTeamId) : undefined;
@@ -252,7 +255,7 @@ function MatchCardContent({
           {match.status === "live" && (
             <span className="arena-live-pulse h-1.5 w-1.5 rounded-full bg-live" />
           )}
-          {STATUS_LABEL[match.status] ?? match.status}
+          {statusLabel}
         </span>
       </div>
 
@@ -340,8 +343,28 @@ export function BracketBoard({
   onSelectMatch,
   isAdmin,
 }: BracketBoardProps) {
+  const { t } = useI18n();
   const [zoom, setZoom] = useState(1);
   const [hoveredMatchId, setHoveredMatchId] = useState<string | null>(null);
+
+  const statusText = (status: string) => {
+    switch (status) {
+      case "pending":
+        return t("bracket.status.pending");
+      case "ready":
+        return t("bracket.status.ready");
+      case "live":
+        return t("bracket.status.live");
+      case "disputed":
+        return t("bracket.status.disputed");
+      case "completed":
+        return t("bracket.status.completed");
+      case "bye":
+        return t("bracket.status.bye");
+      default:
+        return STATUS_LABEL[status] ?? status;
+    }
+  };
 
   const teamMap = useMemo(
     () => new Map(teams.map((t) => [t.id, t])),
@@ -404,12 +427,10 @@ export function BracketBoard({
     return (
       <div className="rounded border border-dashed border-arena-rule-strong bg-arena-panel p-10 text-center">
         <p className="font-display-arena text-2xl text-arena-ink">
-          No bracket matches yet
+          {t("bracket.emptyTitle")}
         </p>
         <p className="mt-1.5 text-sm text-arena-muted">
-          {isAdmin
-            ? "Add at least 2 teams in the Teams tab, then click Generate bracket or Add match node."
-            : "The organizer is preparing the teams and match bracket."}
+          {isAdmin ? t("bracket.emptyAdmin") : t("bracket.emptySpec")}
         </p>
       </div>
     );
@@ -430,7 +451,7 @@ export function BracketBoard({
             {title}
           </h3>
           <span className="text-xs text-arena-muted">
-            {layout.nodes.length} matches
+            {t("bracket.matchesCount", { count: layout.nodes.length })}
           </span>
         </div>
 
@@ -458,7 +479,7 @@ export function BracketBoard({
                   style={{ left: r.x, top: 4, width: CARD_W }}
                   className="absolute flex items-center justify-between border-b border-arena-rule pb-1 text-xs font-medium text-arena-muted"
                 >
-                  <span>Round {r.round}</span>
+                  <span>{t("bracket.roundLabel", { round: r.round })}</span>
                   <span className="font-mono text-[11px]">{r.count}</span>
                 </div>
               ))}
@@ -525,6 +546,7 @@ export function BracketBoard({
                     matchMap={matchMap}
                     isSelected={selectedMatchId === node.match.id}
                     onSelect={() => onSelectMatch(node.match.id)}
+                    statusLabel={statusText(node.match.status)}
                   />
                 </div>
               ))}
@@ -547,14 +569,16 @@ export function BracketBoard({
             {title}
           </h3>
           <span className="text-xs text-arena-muted">
-            {rounds.reduce((s, r) => s + r.items.length, 0)} matches
+            {t("bracket.matchesCount", {
+              count: rounds.reduce((s, r) => s + r.items.length, 0),
+            })}
           </span>
         </div>
         <div className="space-y-6">
           {rounds.map((col) => (
             <div key={col.round}>
               <div className="mb-2.5 text-xs font-medium text-arena-muted">
-                Round {col.round}
+                {t("bracket.roundLabel", { round: col.round })}
               </div>
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                 {col.items.map((m) => (
@@ -566,6 +590,7 @@ export function BracketBoard({
                     isSelected={selectedMatchId === m.id}
                     onSelect={() => onSelectMatch(m.id)}
                     compact
+                    statusLabel={statusText(m.status)}
                   />
                 ))}
               </div>
@@ -588,14 +613,14 @@ export function BracketBoard({
           <div className="flex flex-wrap items-center gap-4 text-arena-muted">
             <span className="inline-flex items-center gap-2">
               <span className="inline-block h-0.5 w-5 bg-edge-win" />
-              Winner path
+              {t("bracket.winnerPath")}
             </span>
             <span className="inline-flex items-center gap-2">
               <span className="inline-block h-0.5 w-5 border-t-2 border-dashed border-edge-lose" />
-              Loser drop
+              {t("bracket.loserDrop")}
             </span>
             <span className="inline-flex items-center gap-1.5 text-arena-ink-2">
-              Hover or select any match to trace paths.
+              {t("bracket.traceHint")}
             </span>
           </div>
 
@@ -623,11 +648,11 @@ export function BracketBoard({
         </div>
       )}
 
-      {renderGraphSection("Main Bracket", upperGraph)}
-      {renderGraphSection("Losers Bracket", losersGraph)}
-      {renderGraphSection("Custom Match Graph", customGraph)}
-      {renderRoundGrid("Group Stage Matches", groupRounds)}
-      {renderRoundGrid("Swiss Round Pairings", swissRounds)}
+      {renderGraphSection(t("bracket.main"), upperGraph)}
+      {renderGraphSection(t("bracket.losers"), losersGraph)}
+      {renderGraphSection(t("bracket.custom"), customGraph)}
+      {renderRoundGrid(t("bracket.groups"), groupRounds)}
+      {renderRoundGrid(t("bracket.swiss"), swissRounds)}
     </div>
   );
 }

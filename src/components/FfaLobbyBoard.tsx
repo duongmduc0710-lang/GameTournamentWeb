@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { ArrowUpRight, Play, Save } from "lucide-react";
 import type { FfaLobbyView, TournamentSnapshot } from "@/lib/tournament-service";
+import { useI18n } from "./I18nProvider";
 
 interface FfaLobbyBoardProps {
   snapshot: TournamentSnapshot;
@@ -31,6 +32,7 @@ export function FfaLobbyBoard({
   isAdmin,
   onUpdated,
 }: FfaLobbyBoardProps) {
+  const { t } = useI18n();
   const { tournament, ffaLobbies, stages } = snapshot;
 
   const [selectedLobbyId, setSelectedLobbyId] = useState<string>(
@@ -248,10 +250,10 @@ export function FfaLobbyBoard({
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-arena-rule pb-2.5">
             <div>
               <h3 className="font-display-arena text-xl text-arena-ink">
-                FFA lobby scoring setup
+                {t("ffa.setupHeading")}
               </h3>
               <p className="text-xs text-arena-muted">
-                Distribute seeded teams across lobbies and define placement and kill points.
+                {t("ffa.setupSub")}
               </p>
             </div>
             <button
@@ -260,13 +262,13 @@ export function FfaLobbyBoard({
               className="inline-flex items-center gap-1.5 whitespace-nowrap rounded bg-live px-3.5 py-2 text-xs font-bold text-live-ink hover:opacity-90 disabled:opacity-50"
             >
               <Play className="h-3.5 w-3.5" />
-              {ffaLobbies.length > 0 ? "Regenerate lobbies" : "Generate lobbies"}
+              {ffaLobbies.length > 0 ? t("ffa.regenerate") : t("ffa.generate")}
             </button>
           </div>
 
           <div className="grid gap-3 sm:grid-cols-4">
             <label className="text-xs text-arena-muted">
-              Teams per lobby
+              {t("ffa.teamsPerLobby")}
               <input
                 type="number"
                 min={2}
@@ -277,7 +279,7 @@ export function FfaLobbyBoard({
               />
             </label>
             <label className="text-xs text-arena-muted">
-              Games per lobby
+              {t("ffa.gamesPerLobby")}
               <input
                 type="number"
                 min={1}
@@ -288,7 +290,7 @@ export function FfaLobbyBoard({
               />
             </label>
             <label className="text-xs text-arena-muted">
-              Points per kill
+              {t("ffa.pointsPerKill")}
               <input
                 type="number"
                 min={0}
@@ -299,7 +301,7 @@ export function FfaLobbyBoard({
               />
             </label>
             <label className="text-xs text-arena-muted">
-              Placement points (1st, 2nd, ...)
+              {t("ffa.placementPoints")}
               <input
                 value={placementText}
                 onChange={(e) => setPlacementText(e.target.value)}
@@ -313,12 +315,10 @@ export function FfaLobbyBoard({
       {!activeLobby ? (
         <div className="rounded border border-dashed border-arena-rule-strong bg-arena-panel p-10 text-center">
           <p className="font-display-arena text-2xl text-arena-ink">
-            No FFA lobbies generated yet
+            {t("ffa.emptyTitle")}
           </p>
           <p className="mt-1 text-sm text-arena-muted">
-            {isAdmin
-              ? "Add at least 2 teams, then click Generate lobbies above."
-              : "The organizer is configuring the lobbies and scoring rules."}
+            {isAdmin ? t("ffa.emptyAdmin") : t("ffa.emptySpec")}
           </p>
         </div>
       ) : (
@@ -386,7 +386,7 @@ export function FfaLobbyBoard({
                 className="inline-flex items-center gap-1.5 whitespace-nowrap rounded bg-signal px-3.5 py-1.5 text-xs font-bold text-signal-ink hover:bg-signal-hover disabled:opacity-50"
               >
                 <Save className="h-3.5 w-3.5" />
-                Save Game {activeGame} scores
+                {t("ffa.saveGame", { game: activeGame })}
               </button>
             )}
           </div>
@@ -519,7 +519,7 @@ export function FfaLobbyBoard({
             <div className="flex flex-wrap items-end justify-between gap-3 border-t border-arena-rule pt-3">
               <div className="flex flex-wrap items-end gap-3">
                 <label className="text-xs text-arena-muted">
-                  Advance top teams per lobby
+                  {t("ffa.advanceTop")}
                   <input
                     type="number"
                     min={1}
@@ -531,7 +531,7 @@ export function FfaLobbyBoard({
                 </label>
 
                 <label className="text-xs text-arena-muted">
-                  Next stage format
+                  {t("ffa.nextStageFormat")}
                   <select
                     value={advanceFormat}
                     onChange={(e) =>
@@ -546,10 +546,10 @@ export function FfaLobbyBoard({
                   >
                     <option value="ffa_lobbies">Finals FFA Lobby</option>
                     <option value="single_elimination">
-                      Single Elimination Bracket
+                      {t("format.single_elimination")}
                     </option>
                     <option value="double_elimination">
-                      Double Elimination Bracket
+                      {t("format.double_elimination")}
                     </option>
                   </select>
                 </label>
@@ -562,7 +562,7 @@ export function FfaLobbyBoard({
                 className="inline-flex items-center gap-1.5 whitespace-nowrap rounded border border-live/50 bg-live-soft px-3.5 py-2 text-xs font-bold text-live hover:opacity-90 disabled:opacity-50"
               >
                 <ArrowUpRight className="h-3.5 w-3.5" />
-                Advance top teams
+                {t("ffa.advanceBtn")}
               </button>
             </div>
           )}

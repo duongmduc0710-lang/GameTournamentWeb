@@ -3,6 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { useI18n } from "./I18nProvider";
 
 interface AuthFormProps {
   mode: "login" | "register";
@@ -12,6 +13,7 @@ interface AuthFormProps {
 
 export function AuthForms({ mode, discordEnabled, nextPath }: AuthFormProps) {
   const router = useRouter();
+  const { t } = useI18n();
   const [email, setEmail] = useState("");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -54,12 +56,10 @@ export function AuthForms({ mode, discordEnabled, nextPath }: AuthFormProps) {
   return (
     <div className="mx-auto w-full max-w-md rounded border border-arena-rule bg-arena-panel p-6">
       <h1 className="font-display-arena text-3xl text-arena-ink">
-        {mode === "login" ? "Sign in" : "Create account"}
+        {mode === "login" ? t("auth.loginTitle") : t("auth.registerTitle")}
       </h1>
       <p className="mt-1 text-xs text-arena-muted">
-        {mode === "login"
-          ? "Access your hosted tournaments, team invites, and live score reports."
-          : "Create a free account to host tournaments, join teams, and report match scores."}
+        {mode === "login" ? t("auth.loginSub") : t("auth.registerSub")}
       </p>
 
       {error && (
@@ -74,11 +74,11 @@ export function AuthForms({ mode, discordEnabled, nextPath }: AuthFormProps) {
             href="/api/auth/discord"
             className="flex w-full items-center justify-center rounded border border-arena-rule-strong bg-arena-card px-4 py-2.5 text-xs font-semibold text-arena-ink hover:bg-arena-elevated"
           >
-            Continue with Discord
+            {t("auth.discord")}
           </a>
           <div className="my-4 border-t border-arena-rule text-center text-xs text-arena-muted">
             <span className="relative -top-2.5 bg-arena-panel px-2">
-              or use email
+              {t("auth.orEmail")}
             </span>
           </div>
         </div>
@@ -86,7 +86,7 @@ export function AuthForms({ mode, discordEnabled, nextPath }: AuthFormProps) {
 
       <form onSubmit={handleSubmit} className="mt-4 space-y-4">
         <label className="block text-xs font-medium text-arena-ink-2">
-          Email address
+          {t("auth.email")}
           <input
             type="email"
             required
@@ -99,7 +99,7 @@ export function AuthForms({ mode, discordEnabled, nextPath }: AuthFormProps) {
 
         {mode === "register" && (
           <label className="block text-xs font-medium text-arena-ink-2">
-            Display name / gamer tag
+            {t("auth.username")}
             <input
               required
               minLength={2}
@@ -112,14 +112,14 @@ export function AuthForms({ mode, discordEnabled, nextPath }: AuthFormProps) {
         )}
 
         <label className="block text-xs font-medium text-arena-ink-2">
-          Password
+          {t("auth.password")}
           <input
             type="password"
             required
             minLength={mode === "register" ? 6 : 1}
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            placeholder="At least 6 characters"
+            placeholder={t("auth.passwordHint")}
             className="mt-1.5 w-full rounded border border-arena-rule bg-arena-card px-3 py-2 text-sm text-arena-ink"
           />
         </label>
@@ -130,26 +130,26 @@ export function AuthForms({ mode, discordEnabled, nextPath }: AuthFormProps) {
           className="w-full rounded bg-signal px-4 py-2.5 text-sm font-bold text-signal-ink hover:bg-signal-hover disabled:opacity-50"
         >
           {busy
-            ? "Please wait..."
+            ? t("auth.wait")
             : mode === "login"
-              ? "Sign in"
-              : "Create account"}
+              ? t("auth.loginTitle")
+              : t("auth.registerTitle")}
         </button>
       </form>
 
       <p className="mt-4 text-center text-xs text-arena-muted">
         {mode === "login" ? (
           <>
-            Need an account?{" "}
+            {t("auth.needAccount")}{" "}
             <Link href="/register" className="font-semibold text-signal hover:underline">
-              Create one
+              {t("nav.createAccount")}
             </Link>
           </>
         ) : (
           <>
-            Already have an account?{" "}
+            {t("auth.haveAccount")}{" "}
             <Link href="/login" className="font-semibold text-signal hover:underline">
-              Sign in
+              {t("nav.signIn")}
             </Link>
           </>
         )}

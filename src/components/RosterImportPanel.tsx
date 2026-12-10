@@ -19,6 +19,7 @@ import type {
   TeamWithMembers,
   TournamentSnapshot,
 } from "@/lib/tournament-service";
+import { useI18n } from "./I18nProvider";
 
 interface RosterImportPanelProps {
   snapshot: TournamentSnapshot;
@@ -31,6 +32,7 @@ export function RosterImportPanel({
   adminToken,
   onUpdated,
 }: RosterImportPanelProps) {
+  const { t } = useI18n();
   const { tournament, teams, isAdmin } = snapshot;
 
   // Add teams dialog state (Manual vs Import)
@@ -408,15 +410,15 @@ export function RosterImportPanel({
       <div className="flex flex-wrap items-center justify-between gap-3 rounded border border-arena-rule bg-arena-panel px-4 py-3.5">
         <div>
           <h3 className="font-display-arena text-xl text-arena-ink">
-            Teams and rosters
+            {t("teams.heading")}
           </h3>
           <p className="text-xs text-arena-muted">
-            {teams.length} of {tournament.teamCount} teams registered,{" "}
-            {tournament.playersPerTeam} starter(s)
-            {tournament.subsPerTeam > 0
-              ? ` and ${tournament.subsPerTeam} sub(s)`
-              : ""}{" "}
-            per team.
+            {t("teams.summary", {
+              count: teams.length,
+              max: tournament.teamCount,
+              players: tournament.playersPerTeam,
+              subs: tournament.subsPerTeam,
+            })}
           </p>
         </div>
 
@@ -433,7 +435,7 @@ export function RosterImportPanel({
               className="inline-flex items-center gap-1.5 whitespace-nowrap rounded border border-arena-rule bg-arena-card px-3 py-2 text-xs font-medium text-arena-ink-2 hover:bg-arena-elevated"
             >
               <SlidersHorizontal className="h-3.5 w-3.5" />
-              Team config
+              {t("teams.teamConfig")}
             </button>
 
             <button
@@ -442,7 +444,7 @@ export function RosterImportPanel({
               className="inline-flex items-center gap-1.5 whitespace-nowrap rounded bg-signal px-3.5 py-2 text-xs font-bold text-signal-ink hover:bg-signal-hover"
             >
               <Plus className="h-4 w-4" />
-              Add teams
+              {t("teams.addTeams")}
             </button>
           </div>
         )}
@@ -626,7 +628,7 @@ export function RosterImportPanel({
             <div className="flex items-center justify-between border-b border-arena-rule px-5 py-4">
               <div>
                 <h3 className="font-display-arena text-2xl text-arena-ink">
-                  Add teams
+                  {t("teams.addTeams")}
                 </h3>
                 <p className="text-xs text-arena-muted">
                   Configured for {tournament.teamCount} max teams,{" "}
@@ -654,7 +656,7 @@ export function RosterImportPanel({
                     : "border border-arena-rule bg-arena-card text-arena-ink-2 hover:bg-arena-elevated"
                 }`}
               >
-                Manual entry
+                {t("teams.manualEntry")}
               </button>
               <button
                 type="button"
@@ -665,7 +667,7 @@ export function RosterImportPanel({
                     : "border border-arena-rule bg-arena-card text-arena-ink-2 hover:bg-arena-elevated"
                 }`}
               >
-                Import file or Google Sheets
+                {t("teams.importFile")}
               </button>
             </div>
 
@@ -748,7 +750,7 @@ export function RosterImportPanel({
                       disabled={busy || teams.length >= tournament.teamCount}
                       className="rounded bg-signal px-4 py-2 text-xs font-bold text-signal-ink hover:bg-signal-hover disabled:opacity-50"
                     >
-                      Save team
+                      {t("teams.saveTeam")}
                     </button>
                   </div>
                 </form>
@@ -767,14 +769,14 @@ export function RosterImportPanel({
                           className="inline-flex items-center gap-1.5 whitespace-nowrap rounded border border-signal/50 bg-signal-soft px-3 py-1.5 text-xs font-semibold text-signal hover:bg-signal hover:text-signal-ink"
                         >
                           <FileSpreadsheet className="h-3.5 w-3.5" />
-                          .xlsx template
+                          {t("teams.downloadXlsx")}
                         </a>
                         <a
                           href={`/api/tournaments/${tournament.slug}/template?format=csv&token=${encodeURIComponent(adminToken)}`}
                           className="inline-flex items-center gap-1.5 whitespace-nowrap rounded border border-arena-rule bg-arena-panel px-3 py-1.5 text-xs font-medium text-arena-ink-2 hover:bg-arena-elevated"
                         >
                           <Download className="h-3.5 w-3.5" />
-                          .csv template
+                          {t("teams.downloadCsv")}
                         </a>
                       </div>
                     </div>

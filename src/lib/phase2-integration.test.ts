@@ -21,7 +21,10 @@ import {
   upsertFfaGameScoresAction,
 } from "./tournament-service";
 
-const TEST_DB_PATH = path.resolve(process.cwd(), "tmp-phase2-test.db");
+const TEST_DB_PATH = path.resolve(
+  process.cwd(),
+  `tmp-phase2-test-${process.pid}-${Date.now()}.db`,
+);
 
 describe("Phase 2 Auth, Public Join, Score Reports, and FFA Lobbies", () => {
   beforeAll(() => {

@@ -10,7 +10,10 @@ import {
   ServiceError,
 } from "./tournament-service";
 
-const TEST_DB_PATH = path.resolve(process.cwd(), "tmp-integration-test.db");
+const TEST_DB_PATH = path.resolve(
+  process.cwd(),
+  `tmp-integration-test-${process.pid}-${Date.now()}.db`,
+);
 
 describe("Tournament Service Integration", () => {
   beforeAll(() => {

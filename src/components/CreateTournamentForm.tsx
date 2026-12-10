@@ -3,9 +3,11 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import type { FormatType } from "@/db/schema";
+import { useI18n } from "./I18nProvider";
 
 export function CreateTournamentForm() {
   const router = useRouter();
+  const { t } = useI18n();
   const [title, setTitle] = useState("");
   const [gameTitle, setGameTitle] = useState("");
   const [teamCount, setTeamCount] = useState(8);
@@ -71,11 +73,9 @@ export function CreateTournamentForm() {
     >
       <div className="border-b border-arena-rule pb-3">
         <h2 className="font-display-arena text-2xl text-arena-ink">
-          Create tournament
+          {t("create.heading")}
         </h2>
-        <p className="mt-1 text-xs text-arena-muted">
-          Set your format and team size first. Roster template download and import open once saved.
-        </p>
+        <p className="mt-1 text-xs text-arena-muted">{t("create.subtitle")}</p>
       </div>
 
       {error && (
@@ -86,59 +86,63 @@ export function CreateTournamentForm() {
 
       <div className="grid gap-3.5 sm:grid-cols-2">
         <label className="text-xs font-medium text-arena-ink-2">
-          Tournament name
+          {t("create.name")}
           <input
             required
             value={title}
             onChange={(e) => setTitle(e.target.value)}
-            placeholder="Winter 5v5 Invitational"
+            placeholder={t("create.namePlaceholder")}
             className="mt-1.5 w-full rounded border border-arena-rule bg-arena-card px-3 py-2 text-sm text-arena-ink placeholder:text-arena-muted"
           />
         </label>
 
         <label className="text-xs font-medium text-arena-ink-2">
-          Game title
+          {t("create.game")}
           <input
             required
             value={gameTitle}
             onChange={(e) => setGameTitle(e.target.value)}
-            placeholder="Valorant, CS2, SF6"
+            placeholder={t("create.gamePlaceholder")}
             className="mt-1.5 w-full rounded border border-arena-rule bg-arena-card px-3 py-2 text-sm text-arena-ink placeholder:text-arena-muted"
           />
         </label>
 
         <label className="text-xs font-medium text-arena-ink-2">
-          Bracket format
+          {t("create.format")}
           <select
             value={formatType}
             onChange={(e) => setFormatType(e.target.value as FormatType)}
             className="mt-1.5 w-full rounded border border-arena-rule bg-arena-card px-3 py-2 text-sm text-arena-ink"
           >
-            <option value="single_elimination">Single Elimination</option>
-            <option value="double_elimination">Double Elimination</option>
-            <option value="round_robin">Round Robin</option>
-            <option value="swiss">Swiss System</option>
-            <option value="ffa_lobbies">Battle Royale / FFA Lobbies</option>
-            <option value="custom">Custom DAG Routing</option>
+            <option value="single_elimination">
+              {t("format.single_elimination")}
+            </option>
+            <option value="double_elimination">
+              {t("format.double_elimination")}
+            </option>
+            <option value="round_robin">{t("format.round_robin")}</option>
+            <option value="swiss">{t("format.swiss")}</option>
+            <option value="ffa_lobbies">{t("format.ffa_lobbies")}</option>
+            <option value="custom">{t("format.custom")}</option>
           </select>
         </label>
 
         <label className="text-xs font-medium text-arena-ink-2">
-          Default series
+          {t("create.series")}
           <select
             value={defaultBestOf}
             onChange={(e) => setDefaultBestOf(Number(e.target.value))}
             className="mt-1.5 w-full rounded border border-arena-rule bg-arena-card px-3 py-2 text-sm text-arena-ink"
           >
-            <option value={1}>Best of 1</option>
-            <option value={3}>Best of 3</option>
-            <option value={5}>Best of 5</option>
-            <option value={7}>Best of 7</option>
+            <option value={1}>{t("bo.1")}</option>
+            <option value={3}>{t("bo.3")}</option>
+            <option value={5}>{t("bo.5")}</option>
+            <option value={7}>{t("bo.7")}</option>
           </select>
         </label>
 
         <label className="text-xs font-medium text-arena-ink-2">
-          Number of teams
+          {t("create.teams")}
           <input
             type="number"
             min={2}
@@ -152,7 +156,7 @@ export function CreateTournamentForm() {
 
         <div className="grid grid-cols-2 gap-3">
           <label className="text-xs font-medium text-arena-ink-2">
-            Players per team
+            {t("create.players")}
             <input
               type="number"
               min={1}
@@ -164,7 +168,7 @@ export function CreateTournamentForm() {
             />
           </label>
           <label className="text-xs font-medium text-arena-ink-2">
-            Subs per team
+            {t("create.subs")}
             <input
               type="number"
               min={0}
@@ -178,7 +182,7 @@ export function CreateTournamentForm() {
       </div>
 
       <label className="block text-xs font-medium text-arena-ink-2">
-        Ruleset
+        {t("create.rules")}
         <textarea
           rows={3}
           value={rulesText}
@@ -192,7 +196,7 @@ export function CreateTournamentForm() {
         disabled={busy}
         className="w-full whitespace-nowrap rounded bg-signal px-5 py-2.5 text-sm font-bold text-signal-ink hover:bg-signal-hover disabled:opacity-50"
       >
-        {busy ? "Creating tournament..." : "Launch tournament console"}
+        {busy ? t("create.submitting") : t("create.submit")}
       </button>
     </form>
   );

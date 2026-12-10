@@ -17,6 +17,7 @@ import type {
   TournamentSnapshot,
 } from "@/lib/tournament-service";
 import type { MatchStatus, SlotSide } from "@/db/schema";
+import { useI18n } from "./I18nProvider";
 
 interface MatchInspectorDrawerProps {
   slug: string;
@@ -43,8 +44,9 @@ export function MatchInspectorDrawer({
   onClose,
   onUpdated,
 }: MatchInspectorDrawerProps) {
-  const teamA = teams.find((t) => t.id === match.sideATeamId);
-  const teamB = teams.find((t) => t.id === match.sideBTeamId);
+  const { t } = useI18n();
+  const teamA = teams.find((tm) => tm.id === match.sideATeamId);
+  const teamB = teams.find((tm) => tm.id === match.sideBTeamId);
 
   const [sideAScore, setSideAScore] = useState(match.sideAScore);
   const [sideBScore, setSideBScore] = useState(match.sideBScore);
@@ -286,7 +288,7 @@ export function MatchInspectorDrawer({
             {canParticipantReport && (
               <section className="space-y-3 rounded border border-signal/50 bg-arena-card p-4">
                 <h4 className="text-sm font-semibold text-arena-ink">
-                  Submit match score
+                  {t("match.submitScore")}
                 </h4>
                 {reportNotice && (
                   <p className="text-xs text-live">{reportNotice}</p>
@@ -331,7 +333,7 @@ export function MatchInspectorDrawer({
                     onClick={() => submitPlayerReport(false)}
                     className="rounded bg-signal px-3.5 py-2 text-xs font-bold text-signal-ink hover:bg-signal-hover disabled:opacity-50"
                   >
-                    Submit score
+                    {t("match.submitBtn")}
                   </button>
                   <button
                     type="button"
@@ -339,7 +341,7 @@ export function MatchInspectorDrawer({
                     onClick={() => submitPlayerReport(true)}
                     className="rounded border border-warn/60 bg-warn-soft px-3 py-2 text-xs font-semibold text-warn hover:opacity-90 disabled:opacity-50"
                   >
-                    Flag dispute
+                    {t("match.disputeBtn")}
                   </button>
                 </div>
               </section>
@@ -367,7 +369,7 @@ export function MatchInspectorDrawer({
             <section className="space-y-3 rounded border border-arena-rule bg-arena-card p-4">
               <div className="flex items-center justify-between">
                 <h4 className="text-sm font-semibold text-arena-ink">
-                  Live score control
+                  {t("match.liveScore")}
                 </h4>
                 <select
                   value={status}
@@ -449,7 +451,7 @@ export function MatchInspectorDrawer({
                   className="inline-flex items-center gap-1.5 whitespace-nowrap rounded bg-signal px-3 py-2 text-xs font-bold text-signal-ink hover:bg-signal-hover disabled:opacity-50"
                 >
                   <Save className="h-3.5 w-3.5" />
-                  Save score
+                  {t("match.saveScore")}
                 </button>
 
                 {teamA && (
@@ -505,7 +507,7 @@ export function MatchInspectorDrawer({
             {/* Match Rules */}
             <section className="space-y-3 rounded border border-arena-rule bg-arena-card p-4">
               <h4 className="text-sm font-semibold text-arena-ink">
-                Match rules and code
+                {t("match.rulesAndCode")}
               </h4>
               <div className="grid grid-cols-2 gap-3">
                 <label className="text-xs text-arena-muted">
@@ -561,7 +563,7 @@ export function MatchInspectorDrawer({
             <section className="space-y-3 rounded border border-arena-rule bg-arena-card p-4">
               <div className="flex items-center justify-between">
                 <h4 className="text-sm font-semibold text-arena-ink">
-                  Slot assignment
+                  {t("match.slotAssignment")}
                 </h4>
                 <button
                   type="button"
@@ -570,7 +572,7 @@ export function MatchInspectorDrawer({
                   className="inline-flex items-center gap-1 rounded border border-arena-rule bg-arena-panel px-2.5 py-1 text-xs text-arena-ink-2 hover:bg-arena-elevated"
                 >
                   <ArrowLeftRight className="h-3 w-3" />
-                  Swap sides
+                  {t("match.swapSides")}
                 </button>
               </div>
 
@@ -646,14 +648,14 @@ export function MatchInspectorDrawer({
               <div className="flex items-center gap-1.5">
                 <GitBranch className="h-4 w-4 text-edge-win" />
                 <h4 className="text-sm font-semibold text-arena-ink">
-                  Next-slot routing
+                  {t("match.routing")}
                 </h4>
               </div>
 
               <div className="space-y-2.5">
                 <div className="flex items-end gap-2">
                   <label className="flex-1 text-xs text-arena-muted">
-                    Winner advances to
+                    {t("match.winnerTo")}
                     <select
                       value={winnerNextMatchId}
                       onChange={(e) => setWinnerNextMatchId(e.target.value)}

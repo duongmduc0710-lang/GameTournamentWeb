@@ -20,6 +20,7 @@ import type { BracketSection, FormatType } from "@/db/schema";
 import type { TournamentSnapshot } from "@/lib/tournament-service";
 import { BracketBoard } from "./BracketBoard";
 import { FfaLobbyBoard } from "./FfaLobbyBoard";
+import { useI18n } from "./I18nProvider";
 import { MatchInspectorDrawer } from "./MatchInspectorDrawer";
 import { PlayerJoinBar } from "./PlayerJoinBar";
 import { RosterImportPanel } from "./RosterImportPanel";
@@ -33,21 +34,13 @@ interface TournamentConsoleProps {
 
 type TabKey = "bracket" | "teams" | "rules" | "standings" | "audit";
 
-const FORMAT_LABELS: Record<FormatType, string> = {
-  single_elimination: "Single Elimination",
-  double_elimination: "Double Elimination",
-  round_robin: "Round Robin",
-  swiss: "Swiss System",
-  custom: "Custom DAG",
-  ffa_lobbies: "Battle Royale / FFA Lobbies",
-};
-
 export function TournamentConsole({
   initialSnapshot,
   mode,
   initialToken,
   initialInviteCode,
 }: TournamentConsoleProps) {
+  const { t } = useI18n();
   const [snapshot, setSnapshot] = useState<TournamentSnapshot>(initialSnapshot);
   const [adminToken, setAdminToken] = useState<string | null>(
     initialToken ?? null,
@@ -361,16 +354,16 @@ export function TournamentConsole({
               }`}
             >
               <Radio className="h-3 w-3" />
-              {sseConnected ? "Live feed connected" : "Connecting"}
+              {sseConnected ? t("console.liveFeed") : t("console.connecting")}
             </span>
             {liveMatchCount > 0 && (
               <span className="rounded bg-signal px-2 py-0.5 text-[11px] font-bold text-signal-ink">
-                {liveMatchCount} live now
+                {t("console.liveNow", { count: liveMatchCount })}
               </span>
             )}
             {disputedCount > 0 && (
               <span className="rounded border border-warn/60 bg-warn-soft px-2 py-0.5 text-[11px] font-semibold text-warn">
-                {disputedCount} disputed
+                {t("console.disputed", { count: disputedCount })}
               </span>
             )}
           </div>
@@ -386,7 +379,9 @@ export function TournamentConsole({
               ) : (
                 <Copy className="h-3.5 w-3.5" />
               )}
-              {copiedKey === "spec" ? "Copied link" : "Share spectator link"}
+              {copiedKey === "spec"
+                ? t("console.copiedLink")
+                : t("console.shareSpec")}
             </button>
 
             {isAdmin && (
@@ -396,7 +391,9 @@ export function TournamentConsole({
                 className="inline-flex items-center gap-1.5 whitespace-nowrap rounded border border-signal/50 bg-signal-soft px-3 py-1.5 text-xs font-semibold text-signal hover:bg-signal hover:text-signal-ink"
               >
                 <Shield className="h-3.5 w-3.5" />
-                {copiedKey === "admin" ? "Copied admin URL" : "Copy admin link"}
+                {copiedKey === "admin"
+                  ? t("console.copiedAdmin")
+                  : t("console.copyAdmin")}
               </button>
             )}
           </div>
@@ -409,35 +406,35 @@ export function TournamentConsole({
 
           <dl className="flex flex-wrap gap-6 text-xs">
             <div>
-              <dt className="text-arena-muted">Format</dt>
+              <dt className="text-arena-muted">{t("console.format")}</dt>
               <dd className="mt-0.5 font-semibold text-arena-ink">
-                {FORMAT_LABELS[snapshot.tournament.formatType]}
+                {t(`format.${snapshot.tournament.formatType}`)}
               </dd>
             </div>
             <div>
-              <dt className="text-arena-muted">Teams</dt>
+              <dt className="text-arena-muted">{t("console.teams")}</dt>
               <dd className="mt-0.5 font-mono font-semibold tabular-nums text-arena-ink">
                 {snapshot.teams.length}/{snapshot.tournament.teamCount}
               </dd>
             </div>
             <div>
-              <dt className="text-arena-muted">Roster</dt>
+              <dt className="text-arena-muted">{t("console.roster")}</dt>
               <dd className="mt-0.5 font-semibold tabular-nums text-arena-ink">
                 {snapshot.tournament.playersPerTeam}v
                 {snapshot.tournament.playersPerTeam}
                 {snapshot.tournament.subsPerTeam > 0
-                  ? ` +${snapshot.tournament.subsPerTeam} sub`
+                  ? ` +${snapshot.tournament.subsPerTeam}`
                   : ""}
               </dd>
             </div>
             <div>
-              <dt className="text-arena-muted">Series</dt>
+              <dt className="text-arena-muted">{t("console.series")}</dt>
               <dd className="mt-0.5 font-semibold text-arena-ink">
                 Bo{snapshot.tournament.defaultBestOf}
               </dd>
             </div>
             <div>
-              <dt className="text-arena-muted">Timezone</dt>
+              <dt className="text-arena-muted">{t("console.timezone")}</dt>
               <dd className="mt-0.5 font-mono text-arena-ink-2">
                 {snapshot.tournament.timezone}
               </dd>
@@ -474,19 +471,26 @@ export function TournamentConsole({
           {[
             {
               key: "bracket",
-              label: isActiveStageFfa ? "Lobbies and stage" : "Live bracket",
+              label: isActiveStageFfa
+                ? t("console.tabLobbies")
+                : t("console.tabBracket"),
               icon: GitBranch,
             },
             {
               key: "teams",
-              label: `Teams (${snapshot.teams.length}/${snapshot.tournament.teamCount})`,
+              label: t("console.tabTeams", {
+                current: snapshot.teams.length,
+                max: snapshot.tournament.teamCount,
+              }),
               icon: Users,
             },
-            { key: "standings", label: "Standings", icon: ListOrdered },
-            { key: "rules", label: "Rules and settings", icon: Settings },
+            { key: "standings", label: t("console.tabStandings"), icon: ListOrdered },
+            { key: "rules", label: t("console.tabRules"), icon: Settings },
             {
               key: "audit",
-              label: `Audit log (${snapshot.auditLogs.length})`,
+              label: t("console.tabAudit", {
+                count: snapshot.auditLogs.length,
+              }),
               icon: History,
             },
           ].map((tab) => {
@@ -520,8 +524,8 @@ export function TournamentConsole({
             >
               <Play className="h-3.5 w-3.5" />
               {snapshot.matches.length > 0
-                ? "Regenerate bracket"
-                : "Generate bracket"}
+                ? t("console.regenerateBracket")
+                : t("console.generateBracket")}
             </button>
 
             {snapshot.tournament.formatType === "swiss" &&
@@ -533,7 +537,7 @@ export function TournamentConsole({
                   className="inline-flex items-center gap-1.5 whitespace-nowrap rounded border border-signal/50 bg-signal-soft px-3 py-2 text-xs font-semibold text-signal hover:bg-signal hover:text-signal-ink"
                 >
                   <Trophy className="h-3.5 w-3.5" />
-                  Pair next Swiss round
+                  {t("console.pairSwiss")}
                 </button>
               )}
           </div>
@@ -589,7 +593,7 @@ export function TournamentConsole({
               className="flex flex-wrap items-end gap-3 rounded border border-arena-rule bg-arena-panel p-4"
             >
               <label className="text-xs text-arena-muted">
-                Custom match code
+                {t("console.customMatchCode")}
                 <input
                   required
                   value={customCode}
@@ -598,7 +602,7 @@ export function TournamentConsole({
                 />
               </label>
               <label className="text-xs text-arena-muted">
-                Section
+                {t("console.section")}
                 <select
                   value={customSection}
                   onChange={(e) =>
@@ -613,7 +617,7 @@ export function TournamentConsole({
                 </select>
               </label>
               <label className="text-xs text-arena-muted">
-                Round
+                {t("console.round")}
                 <input
                   type="number"
                   min={1}
@@ -629,7 +633,7 @@ export function TournamentConsole({
                 className="inline-flex items-center gap-1 whitespace-nowrap rounded border border-arena-rule bg-arena-card px-3.5 py-1.5 text-xs font-semibold text-arena-ink hover:border-arena-rule-strong hover:bg-arena-elevated"
               >
                 <Plus className="h-3.5 w-3.5" />
-                Add match node
+                {t("console.addMatchNode")}
               </button>
             </form>
           )}
@@ -797,7 +801,7 @@ export function TournamentConsole({
                     checked={registrationOpen}
                     onChange={(e) => setRegistrationOpen(e.target.checked)}
                   />
-                  Public registration open
+                  {t("console.regOpenToggle")}
                 </label>
                 <label className="inline-flex items-center gap-2">
                   <input
@@ -805,7 +809,7 @@ export function TournamentConsole({
                     checked={checkInOpen}
                     onChange={(e) => setCheckInOpen(e.target.checked)}
                   />
-                  Check-in window open
+                  {t("console.checkInToggle")}
                 </label>
                 <label className="inline-flex items-center gap-2">
                   <input
@@ -813,12 +817,12 @@ export function TournamentConsole({
                     checked={allowSelfReport}
                     onChange={(e) => setAllowSelfReport(e.target.checked)}
                   />
-                  Allow captain score confirmation
+                  {t("console.selfReportToggle")}
                 </label>
               </div>
 
               <label className="block text-xs text-arena-muted">
-                Tournament rulebook
+                {t("console.rulebook")}
                 <textarea
                   rows={6}
                   value={rulesText}
@@ -832,17 +836,16 @@ export function TournamentConsole({
                 disabled={busy}
                 className="whitespace-nowrap rounded bg-signal px-4 py-2 text-xs font-bold text-signal-ink hover:bg-signal-hover disabled:opacity-50"
               >
-                Save rules and settings
+                {t("console.saveSettings")}
               </button>
             </form>
           ) : (
             <div className="space-y-3 text-sm text-arena-ink-2">
               <h3 className="font-display-arena text-xl text-arena-ink">
-                Tournament rules
+                {t("console.rulesTitle")}
               </h3>
               <p className="whitespace-pre-wrap text-arena-ink-2">
-                {snapshot.tournament.rulesText ||
-                  "No custom rulebook text provided."}
+                {snapshot.tournament.rulesText || t("console.noRules")}
               </p>
             </div>
           )}
